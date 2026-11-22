@@ -208,3 +208,15 @@ async def test_discover_partial_failure_continues_total_failure_raises() -> None
         assert len(out.candidates) == 1 and len(out.errors) == 1
         with pytest.raises(SearchError):
             await discover(adapter, client, ["bad"], **kw)  # type: ignore[arg-type]
+
+
+@respx.mock
+async def test_searxng_rate_limited_engines_raise() -> None:
+    respx.get("http://localhost:8888/search").mock(
+        return_value=httpx.Response(
+            200, json={"results": [], "unresponsive_engines": [["google", "too many requests"]]}
+        )
+    )
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(SearchError, match="google: too many requests"):
+            await SearxngAdapter("http://localhost:8888").search(client, SearchParams("x"))

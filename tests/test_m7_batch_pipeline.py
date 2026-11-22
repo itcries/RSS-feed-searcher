@@ -63,7 +63,7 @@ def test_parse_csv_with_overrides_and_errors() -> None:
     }  # fmt: skip
     assert len(errors) == 2 and errors[0].startswith("line 3")
     assert parse_batch_file("k.csv", b"foo,bar\n1,2\n")[1] == [
-        "CSV needs a 'primary' (or 'keyword') column."
+        "CSV needs a 'primary' (or 'keyword') or a 'queries' column."
     ]
 
 

@@ -37,14 +37,17 @@ with st.expander("➕ New batch", expanded=not list_batches(engine())):
         "**TXT**: one search per line: `primary keyword | secondary 1, secondary 2` "
         "(lines starting with `#` are ignored).  \n"
         "**CSV**: a `primary` column, plus optional `secondary`, `languages` (e.g. `uk ru`), "
-        "`keyword_ru` / `keyword_uk` (the keyword in that language), `ukrainian_only`, `region`, "
+        "`keyword_ru` / `keyword_uk` (the keyword in that language), `queries` (your own search "
+        "queries separated by `;`), `only_queries`, `ukrainian_only`, `region`, "
         "`max_articles`, `date_filter`, `min_words`, `include_domains`, `blocked_domains`."
     )
     st.download_button(
         "Download CSV template",
-        "primary,secondary,languages,keyword_ru,max_articles,date_filter\n"
-        'як заварити каву,"помел, пропорції",uk ru,как заварить кофе,10,year\n'
-        "електромобілі в Україні,,uk ru,электромобили в Украине,10,any\n",
+        "primary,secondary,languages,keyword_ru,queries,max_articles,date_filter\n"
+        'як заварити каву,"помел, пропорції",uk ru,как заварить кофе,,10,year\n'
+        "електромобілі в Україні,,uk ru,электромобили в Украине,"
+        '"зарядні станції для електромобілів Київ; ru: стоимость зарядки электромобиля",10,any\n'
+        ',,uk ru,,"найкращі кавоварки 2026 відгуки; ru: рейтинг кофеварок 2026",10,any\n',
         file_name="batch_template.csv",
         mime="text/csv",
     )

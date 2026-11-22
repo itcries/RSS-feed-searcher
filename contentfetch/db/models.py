@@ -63,6 +63,9 @@ class Search(SQLModel, table=True):
     # The keyword written in other languages, e.g. {"ru": "как заварить кофе"} (no auto-translation).
     keyword_variants: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON))
     ukrainian_only: bool = False
+    # Whole search queries written by the user, sent as-is ("ru: ..." forces a language).
+    custom_queries: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    only_custom_queries: bool = False  # True: don't add automatic keyword/template queries
     region: str = ""
     max_articles: int = 20
     date_filter: str = "any"

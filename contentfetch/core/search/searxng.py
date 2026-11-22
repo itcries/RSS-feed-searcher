@@ -46,6 +46,13 @@ class SearxngAdapter(SearchAdapter):
         if r.status_code != 200:
             raise SearchError(f"SearXNG returned HTTP {r.status_code}")
         data = r.json()
+        down = [f"{e[0]}: {e[1]}" for e in data.get("unresponsive_engines") or [] if len(e) >= 2]
+        if not data.get("results") and down:
+            # Empty because the upstream engines refused, not because nothing exists.
+            raise SearchError(
+                "search engines unavailable (" + "; ".join(down[:3]) + "). "
+                "They usually recover in a few minutes; then press Retry."
+            )
         out: list[SearchResult] = []
         for i, item in enumerate(data.get("results", [])[: params.count]):
             url = item.get("url")

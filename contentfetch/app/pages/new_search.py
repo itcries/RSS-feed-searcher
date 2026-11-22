@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import streamlit as st
 from sqlmodel import Session, col, select
 
@@ -38,7 +40,8 @@ with st.form("new_search", border=True):
         format_func=lambda k: f"{cfg.languages[k]} ({k})",
     )
     primary = st.text_input(
-        "Keyword * (in the first language)", placeholder="напр. як заварити каву"
+        "Keyword (in the first language) * required unless you write your own queries below",
+        placeholder="напр. як заварити каву",
     )
     secondary = st.text_input(
         "Secondary keywords (optional, comma-separated)", placeholder="напр. помел, пропорції"
@@ -57,6 +60,21 @@ with st.form("new_search", border=True):
                                    placeholder="напр. как заварить кофе" if k == "ru" else "")
             for i, k in enumerate(langs)
         }  # fmt: skip
+    with st.expander("Your own search queries (optional)"):
+        st.caption(
+            "One query per line, sent to the search engine exactly as written, e.g. "
+            '`найкращі кавоварки для дому 2026 відгуки` or `"ріжкова кавоварка" site:rozetka.com.ua`. '
+            "The language is detected from the letters (і/ї/є → Ukrainian, ы/э/ъ → Russian); "
+            "start a line with `ru:` or `uk:` to set it yourself. Your queries also count for ranking."
+        )
+        custom_text = st.text_area(
+            "Queries", height=120, label_visibility="collapsed",
+            placeholder="як обрати кавоварку для офісу\nru: лучшие кофеварки для дома 2026",
+        )  # fmt: skip
+        only_custom = st.checkbox(
+            "Use only my queries (no automatic keyword variants)",
+            help="Off: your queries run first, then the automatic ones built from the keyword.",
+        )
     ukrainian_only = st.checkbox(
         "Ukrainian sites only (.ua domains + the Ukrainian sites list in Settings)",
         value=d.ukrainian_sites_only,
@@ -103,8 +121,11 @@ with st.form("new_search", border=True):
 
 if submitted:
     errors = []
-    if not primary.strip():
-        errors.append("Enter a keyword.")
+    custom_queries = [" ".join(q.split()) for q in custom_text.splitlines() if q.strip()]
+    if not primary.strip() and not custom_queries:
+        errors.append("Enter a keyword or at least one search query.")
+    if len(custom_queries) > 30:
+        errors.append("Up to 30 own queries per search.")
     if not languages:
         errors.append("Pick at least one article language.")
     if not formats:
@@ -116,7 +137,11 @@ if submitted:
     if not errors:
         search = create_search(
             engine(),
-            primary_keyword=" ".join(primary.split()),
+            # Without a keyword, the first query names the search and its folder.
+            primary_keyword=" ".join(primary.split())
+            or re.sub(r"^[a-z]{2}\s*:\s*", "", custom_queries[0], flags=re.I),
+            custom_queries=custom_queries,
+            only_custom_queries=bool(custom_queries and (only_custom or not primary.strip())),
             secondary_keywords=[s.strip() for s in secondary.split(",") if s.strip()],
             language=languages[0] if languages else d.language,
             languages=languages,

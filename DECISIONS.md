@@ -77,3 +77,9 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **Stemmer:** light suffix stripping for Ukrainian + Russian. Short verb endings (`-ет`, `-ит`…) are excluded because they cut nouns ("совет" → "сов").
 - **Existing databases** get the new columns via a small `ALTER TABLE` migration at startup.
 - The UI stays in English (not requested); everything the app writes keeps the article's language.
+
+## Own search queries (user request)
+- Optional field, one query per line, sent **exactly as written** (no AI, no rewriting); up to 30 per search. They run before the automatic queries; "Use only my queries" skips the automatic ones. With no keyword, only the user's queries are used.
+- **Language of a query:** a `ru:`/`uk:`/`en:` prefix wins. Otherwise letters decide (і/ї/є/ґ → uk; ы/э/ъ/ё → ru; Latin → en). Then py3langid, but only with a clear margin (≥ 4 log-prob): on short queries, wrong guesses had margins < 3.5. Anything else goes to the first selected language.
+- Each own query is also a keyword group for ranking (best group wins), so articles matching a precise query rank higher.
+- Batch CSV: `queries` column (separated by `;`) and `only_queries`; a row may have queries and no keyword.

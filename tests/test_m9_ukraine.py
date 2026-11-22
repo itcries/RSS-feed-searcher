@@ -226,6 +226,8 @@ def test_old_database_gets_new_columns(tmp_path) -> None:
     with sqlite3.connect(path) as conn:
         conn.execute("ALTER TABLE search DROP COLUMN languages")
         conn.execute("ALTER TABLE article DROP COLUMN alternates")
+        conn.execute("ALTER TABLE search DROP COLUMN custom_queries")
+        conn.execute("ALTER TABLE search DROP COLUMN only_custom_queries")
         conn.execute(
             "INSERT INTO search (created_at, primary_keyword, secondary_keywords, language, region, max_articles, date_filter, min_words, include_domains, blocked_domains, formats, output_dir, auto_save, provider, status, queries, stats, n_found, n_fetched, n_extracted, n_skipped, n_saved, keyword_variants, ukrainian_only) VALUES ('2026-01-01', 'old', '[]', 'uk', '', 5, 'any', 300, '[]', '[]', '[]', '', 0, 'searxng', 'done', '[]', '{}', 0,0,0,0,0, '{}', 0)"
         )
@@ -235,4 +237,5 @@ def test_old_database_gets_new_columns(tmp_path) -> None:
     from contentfetch.db.models import accepted_languages
 
     assert old.languages == [] and accepted_languages(old) == ["uk"]
+    assert old.custom_queries == [] and old.only_custom_queries is False
     dispose_engine(path)

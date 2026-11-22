@@ -75,6 +75,8 @@ def render_report(
         f"- **Keyword in other languages:** "
         f"{', '.join(f'{k}: {v}' for k, v in (search.get('keyword_variants') or {}).items()) or '-'}",
         f"- **Ukrainian sites only:** {'yes' if search.get('ukrainian_only') else 'no'}",
+        f"- **Your own queries:** {'; '.join(search.get('custom_queries') or []) or '-'}"
+        + (" (only these)" if search.get("only_custom_queries") else ""),
         f"- **Provider:** {stats.get('provider', search.get('provider'))}",
         f"- **Date filter:** {search['date_filter']}",
         f"- **Min words:** {search['min_words']}",

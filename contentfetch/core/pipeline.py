@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
 
 from contentfetch.config import AppConfig, Secrets
-from contentfetch.core.discovery import discover, plan_queries
+from contentfetch.core.discovery import custom_query_plan, discover, plan_queries
 from contentfetch.core.extract.checks import (
     challenge_reason,
     date_reason,
@@ -36,7 +36,7 @@ from contentfetch.core.extract.extractor import (
 )
 from contentfetch.core.fetch.cache import PageCacheStore
 from contentfetch.core.fetch.fetcher import Fetcher, FetchResult
-from contentfetch.core.search import make_adapter
+from contentfetch.core.search import SearchError, make_adapter
 from contentfetch.core.urls import domain_of, normalize_url
 from contentfetch.db.models import (
     Article,
@@ -157,15 +157,20 @@ async def discovery_stage(
 
     adapter = make_adapter(search.provider, cfg, secrets)
     langs = accepted_languages(search)
-    queries = plan_queries(
-        search.primary_keyword,
-        search.secondary_keywords,
-        langs,
-        search.keyword_variants or {},
-        cfg.query_templates,
-        search.include_domains,
-        cfg.search.max_queries,
-    )
+    # The user's own queries go first (sent as written); then the automatic variants.
+    custom = custom_query_plan(search.custom_queries or [], langs, list(cfg.languages))
+    generated: list[tuple[str, str]] = []
+    if search.primary_keyword.strip() and not (search.only_custom_queries and custom):
+        generated = plan_queries(
+            search.primary_keyword,
+            search.secondary_keywords,
+            langs,
+            search.keyword_variants or {},
+            cfg.query_templates,
+            search.include_domains,
+            cfg.search.max_queries,
+        )
+    queries = list(dict.fromkeys([*custom, *generated]))
     blocked = list(dict.fromkeys([*search.blocked_domains, *cfg.rank.blocked_domains]))
     own_client = client is None
     client = client or httpx.AsyncClient()
@@ -193,6 +198,11 @@ async def discovery_stage(
     finally:
         if own_client:
             await client.aclose()
+
+    if not outcome.candidates and not outcome.skipped and outcome.errors:
+        # Every query came back empty and at least one engine was refusing: report it
+        # instead of finishing as an empty search.
+        raise SearchError("No results. " + outcome.errors[0].split(": ", 1)[-1])
 
     with Session(engine) as s:
         for r in outcome.candidates:
@@ -551,12 +561,20 @@ def rank_stage(engine: Engine, search_id: int, cfg: AppConfig) -> None:
 
     search = get_search(engine, search_id)
     set_status(engine, search_id, SearchStatus.RANKING)
-    primary_group = [search.primary_keyword, *search.secondary_keywords]
+    primary_group = [k for k in [search.primary_keyword, *search.secondary_keywords] if k.strip()]
     groups = [primary_group] + [
         [v]
         for lang, v in (search.keyword_variants or {}).items()
         if v.strip() and lang in accepted_languages(search)
     ]
+    # Each of the user's own queries is also a way of saying what's relevant.
+    groups += [
+        [q]
+        for q, _ in custom_query_plan(
+            search.custom_queries or [], accepted_languages(search), list(cfg.languages)
+        )
+    ]
+    groups = [g for g in groups if g]
     keywords = [k for g in groups for k in g]
     with Session(engine) as s:
         arts = s.exec(

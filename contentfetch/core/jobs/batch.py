@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +17,7 @@ from contentfetch.core.urls import parse_domain_list
 from contentfetch.db.models import Batch, Job, JobStatus, Search, SearchStatus
 
 DATE_FILTERS = {"any", "year", "month", "week"}
+_YES = {"1", "yes", "true", "так", "да", "y"}
 
 
 @dataclass
@@ -37,7 +39,8 @@ def parse_batch_file(filename: str, data: bytes) -> tuple[list[BatchItem], list[
     CSV: header with ``primary`` (required) and optional ``secondary``, ``languages``
     (e.g. ``uk ru``), ``keyword_ru`` / ``keyword_uk`` / … (the keyword in that language),
     ``ukrainian_only``, ``region``, ``max_articles``, ``date_filter``, ``min_words``,
-    ``include_domains``, ``blocked_domains``.
+    ``include_domains``, ``blocked_domains``, ``queries`` (own search queries separated by
+    ``;``) and ``only_queries``. A row with queries but no keyword uses only its queries.
     """
     text = data.decode("utf-8-sig", errors="replace")
     items: list[BatchItem] = []
@@ -49,11 +52,15 @@ def parse_batch_file(filename: str, data: bytes) -> tuple[list[BatchItem], list[
             dialect = csv.excel
         reader = csv.DictReader(io.StringIO(text), dialect=dialect)
         fields = {(f or "").strip().lower() for f in reader.fieldnames or []}
-        if "primary" not in fields and "keyword" not in fields:
-            return [], ["CSV needs a 'primary' (or 'keyword') column."]
+        if not fields & {"primary", "keyword", "queries"}:
+            return [], ["CSV needs a 'primary' (or 'keyword') or a 'queries' column."]
         for n, raw in enumerate(reader, start=2):
             row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
             primary = row.get("primary") or row.get("keyword") or ""
+            own = [q.strip() for q in re.split(r"[;\n]", row.get("queries", "")) if q.strip()]
+            if not primary and own:
+                primary = re.sub(r"^[a-z]{2}\s*:\s*", "", own[0], flags=re.I)
+                row["only_queries"] = "yes"
             if not primary:
                 if any(row.values()):
                     errors.append(f"line {n}: empty primary keyword, skipped")
@@ -73,14 +80,11 @@ def parse_batch_file(filename: str, data: bytes) -> tuple[list[BatchItem], list[
                 }
                 if variants:
                     ov["keyword_variants"] = variants
+                if own:
+                    ov["custom_queries"] = own
+                    ov["only_custom_queries"] = row.get("only_queries", "").lower() in _YES
                 if row.get("ukrainian_only"):
-                    ov["ukrainian_only"] = row["ukrainian_only"].lower() in (
-                        "1",
-                        "yes",
-                        "true",
-                        "так",
-                        "да",
-                    )
+                    ov["ukrainian_only"] = row["ukrainian_only"].lower() in _YES
                 if row.get("region"):
                     ov["region"] = row["region"].upper()
                 if row.get("max_articles"):

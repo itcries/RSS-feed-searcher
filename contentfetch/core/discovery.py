@@ -128,6 +128,53 @@ def plan_queries(
     return out
 
 
+_UK_ONLY = re.compile(r"[іїєґ]", re.I)
+_RU_ONLY = re.compile(r"[ыэъё]", re.I)
+_CYR = re.compile(r"[а-яіїєґё]", re.I)
+_LATIN = re.compile(r"[a-z]", re.I)
+
+
+def parse_custom_query(line: str, languages: list[str], known: list[str]) -> tuple[str, str] | None:
+    """One user query → (text, language). ``"ru: …"`` forces the language.
+
+    Otherwise the letters decide: і/ї/є/ґ → Ukrainian, ы/э/ъ/ё → Russian, Latin only →
+    English (if selected). Then the language detector, but only when it is clearly sure
+    (short queries are hard); anything else goes to the first selected language.
+    """
+    q = " ".join(line.split())
+    if not q:
+        return None
+    m = re.match(r"^([a-z]{2})\s*:\s*(.+)$", q, re.I)
+    if m and m.group(1).lower() in known:
+        return m.group(2).strip(), m.group(1).lower()
+    default = languages[0] if languages else "uk"
+    if _UK_ONLY.search(q) and "uk" in languages:
+        return q, "uk"
+    if _RU_ONLY.search(q) and "ru" in languages:
+        return q, "ru"
+    if _LATIN.search(q) and not _CYR.search(q) and "en" in languages:
+        return q, "en"
+    if "uk" in languages and "ru" in languages and _CYR.search(q):
+        import py3langid
+
+        scores = dict(py3langid.rank(q))
+        diff = scores.get("ru", 0.0) - scores.get("uk", 0.0)
+        if abs(diff) >= 4:  # measured: wrong guesses had margins < 3.5
+            return q, "ru" if diff > 0 else "uk"
+    return q, default
+
+
+def custom_query_plan(
+    lines: list[str], languages: list[str], known: list[str]
+) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for line in lines:
+        parsed = parse_custom_query(line, languages, known)
+        if parsed and parsed not in out:
+            out.append(parsed)
+    return out
+
+
 @dataclass
 class DiscoveryOutcome:
     queries: list[str]

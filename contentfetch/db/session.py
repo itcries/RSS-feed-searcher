@@ -45,6 +45,8 @@ _ADDED_COLUMNS = [
     ("search", "ukrainian_only", "BOOLEAN NOT NULL DEFAULT 0"),
     ("article", "alternates", "JSON DEFAULT '[]'"),
     ("article", "translation_of", "INTEGER"),
+    ("search", "custom_queries", "JSON DEFAULT '[]'"),
+    ("search", "only_custom_queries", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 
