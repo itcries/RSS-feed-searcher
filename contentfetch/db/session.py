@@ -1,0 +1,98 @@
+"""Engine/session helpers. SQLite in WAL mode, safe for the UI + worker thread."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, SQLModel, create_engine
+
+from contentfetch.db import models  # noqa: F401  (registers tables)
+
+_engines: dict[str, Engine] = {}
+_lock = threading.Lock()
+
+# FTS5 index over articles (external content table, kept in sync by triggers).
+_FTS_SQL = [
+    """CREATE VIRTUAL TABLE IF NOT EXISTS article_fts USING fts5(
+        title, text, content='article', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+    )""",
+    """CREATE TRIGGER IF NOT EXISTS article_ai AFTER INSERT ON article BEGIN
+        INSERT INTO article_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS article_ad AFTER DELETE ON article BEGIN
+        INSERT INTO article_fts(article_fts, rowid, title, text)
+        VALUES ('delete', old.id, old.title, old.text);
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS article_au AFTER UPDATE OF title, text ON article BEGIN
+        INSERT INTO article_fts(article_fts, rowid, title, text)
+        VALUES ('delete', old.id, old.title, old.text);
+        INSERT INTO article_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+    END""",
+]
+
+
+def _on_connect(dbapi_conn: Any, _record: Any) -> None:
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA synchronous=NORMAL")
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA busy_timeout=10000")
+    cur.close()
+
+
+def get_engine(db_path: Path | str) -> Engine:
+    """Return (and create once) the engine for ``db_path``; ``":memory:"`` is supported."""
+    key = str(db_path)
+    with _lock:
+        if key not in _engines:
+            if key == ":memory:":
+                from sqlalchemy.pool import StaticPool
+
+                engine = create_engine(
+                    "sqlite://",
+                    connect_args={"check_same_thread": False},
+                    poolclass=StaticPool,
+                )
+            else:
+                Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+                engine = create_engine(
+                    f"sqlite:///{db_path}", connect_args={"check_same_thread": False, "timeout": 30}
+                )
+            event.listen(engine, "connect", _on_connect)
+            init_db(engine)
+            _engines[key] = engine
+        return _engines[key]
+
+
+def init_db(engine: Engine) -> None:
+    """Create tables and the FTS index (idempotent)."""
+    SQLModel.metadata.create_all(engine)
+    with engine.begin() as conn:
+        for stmt in _FTS_SQL:
+            conn.execute(text(stmt))
+
+
+def dispose_engine(db_path: Path | str) -> None:
+    """Drop a cached engine (tests)."""
+    with _lock:
+        eng = _engines.pop(str(db_path), None)
+    if eng is not None:
+        eng.dispose()
+
+
+@contextmanager
+def session_scope(engine: Engine) -> Iterator[Session]:
+    """Session that commits on success and rolls back on error."""
+    with Session(engine, expire_on_commit=False) as session:
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise

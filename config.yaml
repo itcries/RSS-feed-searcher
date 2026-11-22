@@ -1,0 +1,73 @@
+# ContentFetch configuration. Secrets (API keys) go in .env, never here.
+# Edit this file directly or via the Settings page in the app.
+
+search:
+  provider: searxng            # searxng | brave | tavily | serpapi
+  searxng_url: http://localhost:8888
+  results_per_query: 20
+  max_pages_per_query: 2       # result pages to request per query
+  max_queries: 8               # max generated query variants per search
+  candidate_multiplier: 4      # fetch up to N x "articles to save" candidates
+
+defaults:
+  language: en
+  region: ""                   # e.g. US, GB, UA; empty = any
+  max_articles: 20
+  date_filter: any             # any | year | month | week
+  min_words: 300
+  formats: [md, json]
+  output_dir: ~/ContentFetch/output
+  auto_save: false
+
+languages:                     # languages offered in the UI
+  en: English
+  uk: Українська
+
+fetch:
+  concurrency: 8
+  per_domain_delay_seconds: 1.5
+  timeout_seconds: 20
+  retries: 2
+  backoff_seconds: 2.0
+  max_page_bytes: 5000000
+  cache_days: 7
+  respect_robots: true
+  use_playwright: false        # needs: uv sync --extra browser && uv run playwright install chromium
+  enable_pdf: false            # needs: uv sync --extra pdf
+  user_agent: "ContentFetch/0.1 (personal research tool; respects robots.txt)"
+
+extract:
+  skip_listing_pages: true
+  near_duplicate_distance: 3   # SimHash Hamming distance (0-64); lower = stricter
+
+rank:
+  embedding_model: paraphrase-multilingual-MiniLM-L12-v2
+  use_embeddings: true
+  weights:
+    bm25: 25
+    semantic: 30
+    title_headings: 15
+    freshness: 10
+    depth: 12
+    metadata: 8
+  trusted_domains: {}          # e.g. {"developer.mozilla.org": 10}
+  blocked_domains: []          # always excluded, e.g. ["pinterest.com"]
+
+save:
+  on_conflict: suffix          # suffix | skip  (existing files are never overwritten)
+  transliterate_filenames: true
+  max_filename_length: 80
+  download_images: false
+
+query_templates:               # rule-based query variants; {kw} = primary keyword
+  en: ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}", "{kw} explained", "{kw} tips", "{kw} best practices"]
+  uk: ["{kw}", "{kw} посібник", "як {kw}", "що таке {kw}", "{kw} пояснення", "{kw} поради"]
+
+logging:
+  level: INFO
+  file: ~/ContentFetch/logs/contentfetch.log
+  max_bytes: 5000000
+  backups: 5
+
+database:
+  path: ~/ContentFetch/contentfetch.db

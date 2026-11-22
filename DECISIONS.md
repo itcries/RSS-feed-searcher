@@ -1,0 +1,50 @@
+# Decisions
+
+Defaults chosen during the build, with the reason for each. Change any of them in `config.yaml` where noted.
+
+## Environment
+- **Python 3.12 via Homebrew, managed with `uv`.** 3.12 is the newest version all dependencies support well; `requires-python >= 3.11`.
+- **Docker Desktop** runs SearXNG (the user chose it over OrbStack). `setup.sh`/`run.sh` also accept OrbStack.
+- **Repo root = app root.** The Python package lives in `contentfetch/` (`app/`, `core/`, `db/`); `tests/`, scripts and Docker files sit at the root.
+
+## Search
+- **SearXNG** is bound to `127.0.0.1:8888`, so only this Mac can reach it. Its bot limiter is off (a local instance doesn't need it), and the JSON format is enabled in `searxng/settings.yml`. That file is generated from a template with a random secret and is git-ignored.
+- **SearXNG image tag `latest`.** SearXNG has no stable semver releases; pin a dated tag in `docker-compose.yml` if an update breaks something.
+- **Query variants** are rule-based templates per language (`query_templates` in `config.yaml`), plus primary+secondary combinations. Capped by `search.max_queries`.
+- **Include-only domains** are passed to the engine as `site:` filters *and* enforced after search; blocked domains are filtered after search (and `rank.blocked_domains` applies to every search).
+- **Candidate budget:** fetch at most `max_articles × candidate_multiplier` (default 4×) URLs, so a 20-article search fetches ≤ 80 pages.
+
+## Fetching
+- **Politeness defaults:** 8 concurrent requests overall, 1.5 s between requests to the same domain, 20 s timeout, 2 retries with exponential backoff, honours `Retry-After` (capped at 60 s).
+- **robots.txt:** 4xx → allowed (standard behaviour); 5xx or unreachable → page skipped with a reason (conservative).
+- **Never bypass protection:** 401/403, CAPTCHA/bot-challenge pages, and paywall markers (`isAccessibleForFree: false`, common paywall classes) are skipped and recorded, never retried with tricks.
+- **Cache:** raw responses are stored in SQLite (`PageCache`) for `fetch.cache_days` (default 7).
+- **Max page size** 5 MB; larger responses are skipped.
+
+## Extraction
+- **trafilatura first, readability-lxml fallback.** When trafilatura fails, readability's cleaned HTML is fed back through trafilatura so the output format stays consistent.
+- **Dates:** `htmldate` (bundled with trafilatura) finds the original publish date and the latest update date separately.
+- **Language detection** uses `py3langid` (small, offline). It distinguishes Ukrainian from Russian, so a Ukrainian search skips Russian pages.
+- **Near-duplicates:** 64-bit SimHash over word 3-grams; Hamming distance ≤ 3 counts as duplicate. The longer article is kept.
+- **Listing pages** are detected by URL patterns (`/tag/`, `/category/`, `/page/2`, homepages) and by link density (> 40 % of words inside links).
+
+## Ranking
+- **Score (0–100)** = weighted sum of normalised parts (weights in `config.yaml`): BM25 25, semantic 30, title/headings 15, freshness 10, depth 12, metadata 8. Trusted-domain bonus points are added on top, capped at 100.
+- **Embeddings are optional.** `sentence-transformers` + PyTorch (~1.5 GB) install as an extra. If missing or disabled, the semantic weight is dropped and the others are renormalised.
+- **Light stemming** for keyword matching (English plural/-ing; Ukrainian case endings) so "каву" matches "кава". No external stemmer dependency.
+- **Freshness** decays with a one-year half-life; articles without dates get a neutral 0.3.
+
+## Saving
+- **File names:** Cyrillic is transliterated to Latin (Ukrainian national standard, KMU 2010) by default; set `save.transliterate_filenames: false` to keep Cyrillic. Max 80 characters; `/` and `:` are never used.
+- **Collisions:** existing files are never overwritten. `save.on_conflict: suffix` (default) adds `-2`, `-3`…; `skip` leaves the old file and records a skip.
+- **Front matter** is written by hand with JSON-escaped strings (valid YAML), and validated in tests with `yaml.safe_load`.
+- **Folder:** `<output>/<YYYY-MM-DD>_<keyword-slug>/`. A second search with the same keyword on the same day gets `_2`.
+
+## Jobs & UI
+- **Jobs are rows in SQLite** run by one background worker thread inside the Streamlit server. On restart, jobs left `running` go back to `queued` and resume; each stage skips work already recorded in the DB.
+- **One worker, sequential jobs.** Each job is already concurrent internally (async fetching); running several searches at once would hammer the same sites.
+- **Live progress** uses `st.fragment(run_every=…)` polling the DB, so the UI never blocks.
+- **API keys** are edited on the Settings page but written only to `.env` (mode 600); they're read with `SecretStr` and redacted from logs.
+
+## Data locations
+- Database: `~/ContentFetch/contentfetch.db`; logs: `~/ContentFetch/logs/` (JSON lines, rotated at 5 MB × 5); output: `~/ContentFetch/output/`.

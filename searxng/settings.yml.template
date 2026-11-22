@@ -1,0 +1,18 @@
+# SearXNG settings for ContentFetch. setup.sh copies this to settings.yml with a random secret.
+use_default_settings: true
+
+general:
+  instance_name: "ContentFetch SearXNG"
+
+server:
+  secret_key: "__SECRET__"
+  limiter: false          # local-only instance, no bot limiter needed
+  image_proxy: false
+  public_instance: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json                # required: ContentFetch uses the JSON API

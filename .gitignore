@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+searxng/settings.yml
+searxng/uwsgi.ini
+*.db
+.DS_Store

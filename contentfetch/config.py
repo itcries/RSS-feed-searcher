@@ -1,0 +1,206 @@
+"""Configuration: ``config.yaml`` (behaviour) + ``.env`` (secrets), validated with Pydantic."""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
+ENV_PATH = PROJECT_ROOT / ".env"
+
+DateFilter = Literal["any", "year", "month", "week"]
+OutputFormat = Literal["md", "json", "html", "txt", "docx"]
+ALL_FORMATS: tuple[str, ...] = ("md", "json", "html", "txt", "docx")
+
+
+def _expand(path: str | Path) -> Path:
+    return Path(os.path.expandvars(str(path))).expanduser()
+
+
+class SearchConfig(BaseModel):
+    provider: Literal["searxng", "brave", "tavily", "serpapi"] = "searxng"
+    searxng_url: str = "http://localhost:8888"
+    results_per_query: int = Field(20, ge=1, le=100)
+    max_pages_per_query: int = Field(2, ge=1, le=10)
+    max_queries: int = Field(8, ge=1, le=30)
+    candidate_multiplier: int = Field(4, ge=1, le=20)
+
+
+class DefaultsConfig(BaseModel):
+    language: str = "en"
+    region: str = ""
+    max_articles: int = Field(20, ge=1, le=500)
+    date_filter: DateFilter = "any"
+    min_words: int = Field(300, ge=0)
+    formats: list[OutputFormat] = Field(default_factory=lambda: ["md", "json"])  # type: ignore[arg-type]
+    output_dir: str = "~/ContentFetch/output"
+    auto_save: bool = False
+
+
+class FetchConfig(BaseModel):
+    concurrency: int = Field(8, ge=1, le=64)
+    per_domain_delay_seconds: float = Field(1.5, ge=0)
+    timeout_seconds: float = Field(20, gt=0)
+    retries: int = Field(2, ge=0, le=10)
+    backoff_seconds: float = Field(2.0, ge=0)
+    max_page_bytes: int = Field(5_000_000, ge=10_000)
+    cache_days: int = Field(7, ge=0)
+    respect_robots: bool = True
+    use_playwright: bool = False
+    enable_pdf: bool = False
+    user_agent: str = "ContentFetch/0.1 (personal research tool; respects robots.txt)"
+
+
+class ExtractConfig(BaseModel):
+    skip_listing_pages: bool = True
+    near_duplicate_distance: int = Field(3, ge=0, le=64)
+
+
+class RankWeights(BaseModel):
+    bm25: float = 25
+    semantic: float = 30
+    title_headings: float = 15
+    freshness: float = 10
+    depth: float = 12
+    metadata: float = 8
+
+
+class RankConfig(BaseModel):
+    embedding_model: str = "paraphrase-multilingual-MiniLM-L12-v2"
+    use_embeddings: bool = True
+    weights: RankWeights = Field(default_factory=RankWeights)
+    trusted_domains: dict[str, float] = Field(default_factory=dict)
+    blocked_domains: list[str] = Field(default_factory=list)
+
+
+class SaveConfig(BaseModel):
+    on_conflict: Literal["suffix", "skip"] = "suffix"
+    transliterate_filenames: bool = True
+    max_filename_length: int = Field(80, ge=20, le=200)
+    download_images: bool = False
+
+
+class LoggingConfig(BaseModel):
+    level: str = "INFO"
+    file: str = "~/ContentFetch/logs/contentfetch.log"
+    max_bytes: int = 5_000_000
+    backups: int = 5
+
+
+class DatabaseConfig(BaseModel):
+    path: str = "~/ContentFetch/contentfetch.db"
+
+
+class AppConfig(BaseModel):
+    """Everything from ``config.yaml``."""
+
+    search: SearchConfig = Field(default_factory=SearchConfig)
+    defaults: DefaultsConfig = Field(default_factory=DefaultsConfig)
+    languages: dict[str, str] = Field(default_factory=lambda: {"en": "English", "uk": "Українська"})
+    fetch: FetchConfig = Field(default_factory=FetchConfig)
+    extract: ExtractConfig = Field(default_factory=ExtractConfig)
+    rank: RankConfig = Field(default_factory=RankConfig)
+    save: SaveConfig = Field(default_factory=SaveConfig)
+    query_templates: dict[str, list[str]] = Field(
+        default_factory=lambda: {"en": ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}"]}
+    )
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+
+    @field_validator("query_templates")
+    @classmethod
+    def _templates_have_kw(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        for lang, templates in v.items():
+            for t in templates:
+                if "{kw}" not in t:
+                    raise ValueError(f"query template {t!r} for {lang!r} must contain {{kw}}")
+        return v
+
+    @property
+    def output_dir(self) -> Path:
+        return _expand(self.defaults.output_dir)
+
+    @property
+    def db_path(self) -> Path:
+        return _expand(self.database.path)
+
+    @property
+    def log_file(self) -> Path:
+        return _expand(self.logging.file)
+
+
+class Secrets(BaseSettings):
+    """API keys. Read only from the environment / ``.env``; never stored in DB or logs."""
+
+    model_config = SettingsConfigDict(env_file=ENV_PATH, env_file_encoding="utf-8", extra="ignore")
+
+    brave_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    serpapi_api_key: SecretStr | None = None
+
+    def get(self, provider: str) -> str | None:
+        """Return the key for ``provider`` or ``None`` if not configured."""
+        value: SecretStr | None = getattr(self, f"{provider}_api_key", None)
+        if value is None:
+            return None
+        raw = value.get_secret_value().strip()
+        return raw or None
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("CONTENTFETCH_CONFIG", DEFAULT_CONFIG_PATH))
+
+
+def load_config(path: Path | None = None) -> AppConfig:
+    """Load and validate ``config.yaml`` (missing file -> defaults)."""
+    p = path or config_path()
+    data: dict[str, Any] = {}
+    if p.exists():
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return AppConfig.model_validate(data)
+
+
+def save_config(cfg: AppConfig, path: Path | None = None) -> None:
+    """Write the config back to YAML (used by the Settings page)."""
+    p = path or config_path()
+    p.write_text(
+        yaml.safe_dump(cfg.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    get_config.cache_clear()
+
+
+@lru_cache(maxsize=1)
+def get_config() -> AppConfig:
+    """Process-wide cached config. Call ``get_config.cache_clear()`` after edits."""
+    return load_config()
+
+
+def get_secrets() -> Secrets:
+    """Fresh read of secrets (cheap; picks up .env edits made in Settings)."""
+    return Secrets()
+
+
+def write_env_key(name: str, value: str, env_path: Path = ENV_PATH) -> None:
+    """Set ``NAME=value`` in ``.env``, preserving other lines. Empty value clears the key."""
+    name = name.upper()
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    out, found = [], False
+    for line in lines:
+        if line.split("=", 1)[0].strip() == name:
+            out.append(f"{name}={value}")
+            found = True
+        else:
+            out.append(line)
+    if not found:
+        out.append(f"{name}={value}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.environ.pop(name, None)
+    os.chmod(env_path, 0o600)
