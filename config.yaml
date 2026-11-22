@@ -8,6 +8,7 @@ search:
   max_pages_per_query: 2       # result pages to request per query
   max_queries: 8               # max generated query variants per search
   candidate_multiplier: 4      # fetch up to N x "articles to save" candidates
+  non_article_domains: [youtube.com, youtu.be, tiktok.com, instagram.com, facebook.com, x.com, twitter.com, pinterest.com, vimeo.com, t.me]
 
 defaults:
   language: en
@@ -38,7 +39,7 @@ fetch:
 
 extract:
   skip_listing_pages: true
-  near_duplicate_distance: 3   # SimHash Hamming distance (0-64); lower = stricter
+  near_duplicate_distance: 10  # SimHash Hamming distance (0-64); lower = stricter
 
 rank:
   embedding_model: paraphrase-multilingual-MiniLM-L12-v2

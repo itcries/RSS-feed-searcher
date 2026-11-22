@@ -25,8 +25,8 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **trafilatura first, readability-lxml fallback.** When trafilatura fails, readability's cleaned HTML is fed back through trafilatura so the output format stays consistent.
 - **Dates:** `htmldate` (bundled with trafilatura) finds the original publish date and the latest update date separately.
 - **Language detection** uses `py3langid` (small, offline). It distinguishes Ukrainian from Russian, so a Ukrainian search skips Russian pages.
-- **Near-duplicates:** 64-bit SimHash over word 3-grams; Hamming distance ≤ 3 counts as duplicate. The longer article is kept.
-- **Listing pages** are detected by URL patterns (`/tag/`, `/category/`, `/page/2`, homepages) and by link density (> 40 % of words inside links).
+- **Near-duplicates:** 64-bit SimHash over word 3-grams; Hamming distance ≤ 10 counts as duplicate (measured: lightly edited copies 5–7, unrelated articles ~30). The longer article is kept.
+- **Listing pages** are detected by URL patterns (`/tag/`, `/category/`, `/page/2`, homepages) and by link density in the raw HTML (> 50 % of words inside links).
 
 ## Ranking
 - **Score (0–100)** = weighted sum of normalised parts (weights in `config.yaml`): BM25 25, semantic 30, title/headings 15, freshness 10, depth 12, metadata 8. Trusted-domain bonus points are added on top, capped at 100.

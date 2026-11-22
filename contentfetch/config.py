@@ -31,6 +31,12 @@ class SearchConfig(BaseModel):
     max_pages_per_query: int = Field(2, ge=1, le=10)
     max_queries: int = Field(8, ge=1, le=30)
     candidate_multiplier: int = Field(4, ge=1, le=20)
+    non_article_domains: list[str] = Field(
+        default_factory=lambda: [
+            "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "facebook.com",
+            "x.com", "twitter.com", "pinterest.com", "vimeo.com", "t.me",
+        ]
+    )  # fmt: skip
 
 
 class DefaultsConfig(BaseModel):
@@ -60,7 +66,7 @@ class FetchConfig(BaseModel):
 
 class ExtractConfig(BaseModel):
     skip_listing_pages: bool = True
-    near_duplicate_distance: int = Field(3, ge=0, le=64)
+    near_duplicate_distance: int = Field(10, ge=0, le=64)
 
 
 class RankWeights(BaseModel):

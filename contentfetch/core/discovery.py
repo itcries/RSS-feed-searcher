@@ -21,6 +21,11 @@ _NON_HTML_EXT = re.compile(
 )
 _PDF_EXT = re.compile(r"\.pdf$", re.I)
 
+QUESTION_WORDS = {
+    "how", "what", "why", "when", "where", "which", "who", "is", "are", "can", "does", "do",
+    "як", "що", "чому", "коли", "де", "який", "яка", "які", "яке", "хто", "чи", "навіщо", "скільки",
+}  # fmt: skip
+
 
 def generate_queries(
     primary: str,
@@ -41,7 +46,13 @@ def generate_queries(
     base += [f"{primary} {s}" for s in secondary]
     if len(secondary) > 1:
         base.append(f"{primary} {' '.join(secondary)}")
-    base += [t.format(kw=primary) for t in templates]
+    first_word = primary.split()[0].casefold() if primary else ""
+    for t in templates:
+        prefix = t.split("{kw}")[0].strip().casefold()
+        # "how to {kw}" makes no sense when the keyword is already "how to ..." or "як ..."
+        if prefix and (first_word in QUESTION_WORDS or primary.casefold().startswith(prefix)):
+            continue
+        base.append(t.format(kw=primary))
 
     seen: set[str] = set()
     unique: list[str] = []
@@ -73,6 +84,7 @@ def filter_reason(
     include_domains: list[str],
     blocked_domains: list[str],
     enable_pdf: bool,
+    non_article_domains: list[str] | None = None,
 ) -> str | None:
     """Why a search result should not be fetched, or ``None`` if it's fine."""
     parts = urlsplit(url)
@@ -80,6 +92,8 @@ def filter_reason(
         return f"unsupported URL scheme ({parts.scheme or 'none'})"
     if blocked_domains and domain_matches(url, blocked_domains):
         return "blocked domain"
+    if non_article_domains and domain_matches(url, non_article_domains):
+        return "video/social media page, not an article"
     if include_domains and not domain_matches(url, include_domains):
         return "outside include-only domains"
     m = _NON_HTML_EXT.search(parts.path)
@@ -104,6 +118,7 @@ async def discover(
     include_domains: list[str],
     blocked_domains: list[str],
     enable_pdf: bool = False,
+    non_article_domains: list[str] | None = None,
 ) -> DiscoveryOutcome:
     """Run every query over ``max_pages`` result pages and return deduped candidates.
 
@@ -143,7 +158,9 @@ async def discover(
             continue
         seen.add(key)
         cleaned = SearchResult(clean_url(r.url), r.title, r.snippet, r.query, r.position, r.engine)
-        reason = filter_reason(cleaned.url, include_domains, blocked_domains, enable_pdf)
+        reason = filter_reason(
+            cleaned.url, include_domains, blocked_domains, enable_pdf, non_article_domains
+        )
         if reason:
             outcome.skipped.append((cleaned, reason))
         elif len(outcome.candidates) < limit:

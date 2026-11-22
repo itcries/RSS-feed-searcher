@@ -66,6 +66,15 @@ def test_generate_queries_dedupes_and_caps() -> None:
     assert q == ["Кава", "що таке Кава"]
 
 
+def test_generate_queries_skips_question_prefix_for_question_keywords() -> None:
+    q = generate_queries(
+        "як заварити каву", [], ["{kw}", "як {kw}", "що таке {kw}", "{kw} поради"], None, 10
+    )
+    assert q == ["як заварити каву", "як заварити каву поради"]
+    q = generate_queries("how to brew", [], ["{kw}", "how to {kw}", "{kw} guide"], None, 10)
+    assert q == ["how to brew", "how to brew guide"]
+
+
 def test_generate_queries_site_filter() -> None:
     q = generate_queries("x", [], ["{kw}", "{kw} guide"], ["a.com", "b.org"], 4)
     assert q == ["x site:a.com", "x guide site:a.com", "x site:b.org", "x guide site:b.org"]
@@ -80,6 +89,9 @@ def test_filter_reason() -> None:
         filter_reason("https://e.com/x", ["good.com"], [], False) == "outside include-only domains"
     )
     assert filter_reason("ftp://e.com/x", [], [], False) is not None
+    assert "video/social" in (
+        filter_reason("https://www.youtube.com/watch?v=1", [], [], False, ["youtube.com"]) or ""
+    )
     assert filter_reason("https://e.com/article", [], [], False) is None
 
 

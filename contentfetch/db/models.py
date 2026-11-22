@@ -74,6 +74,8 @@ class Search(SQLModel, table=True):
     error: str | None = None
     folder_path: str | None = None
     queries: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # Discovery/fetch statistics for search_report.md (raw results, duplicates, errors...).
+    stats: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     # Live counters for the progress view.
     n_found: int = 0
     n_fetched: int = 0
