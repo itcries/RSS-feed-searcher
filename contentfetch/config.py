@@ -16,8 +16,17 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 ENV_PATH = PROJECT_ROOT / ".env"
 
 DateFilter = Literal["any", "year", "month", "week"]
-OutputFormat = Literal["md", "json", "html", "txt", "docx"]
-ALL_FORMATS: tuple[str, ...] = ("md", "json", "html", "txt", "docx")
+OutputFormat = Literal["md", "json", "html", "txt", "docx", "merged_md", "merged_docx"]
+ALL_FORMATS: tuple[str, ...] = ("md", "json", "html", "txt", "docx", "merged_md", "merged_docx")
+FORMAT_LABELS = {
+    "md": "Markdown (.md)",
+    "json": "JSON (.json)",
+    "html": "Clean HTML (.html)",
+    "txt": "Plain text (.txt)",
+    "docx": "Word (.docx)",
+    "merged_md": "Merged Markdown (all articles + TOC)",
+    "merged_docx": "Merged Word (all articles + TOC)",
+}
 
 
 def _expand(path: str | Path) -> Path:
