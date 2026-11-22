@@ -185,8 +185,12 @@ def load_config(path: Path | None = None) -> AppConfig:
 def save_config(cfg: AppConfig, path: Path | None = None) -> None:
     """Write the config back to YAML (used by the Settings page)."""
     p = path or config_path()
+    header = (
+        "# ContentFetch configuration (saved from the Settings page).\n"
+        "# Every option is explained in README.md -> Configuration. Secrets go in .env.\n\n"
+    )
     p.write_text(
-        yaml.safe_dump(cfg.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
+        header + yaml.safe_dump(cfg.model_dump(mode="json"), sort_keys=False, allow_unicode=True),
         encoding="utf-8",
     )
     get_config.cache_clear()

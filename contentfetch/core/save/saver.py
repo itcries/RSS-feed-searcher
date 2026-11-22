@@ -68,6 +68,21 @@ def to_data(a: Article) -> writers.ArticleData:
     )
 
 
+def _localize_images(data: writers.ArticleData, base: Path, subdir: str, cfg: AppConfig) -> None:
+    """Download the article's images and point Markdown/HTML at the local copies."""
+    from contentfetch.core.save import images
+
+    mapping = images.download_images(
+        images.image_urls(data.markdown),
+        base / subdir,
+        cfg.fetch.user_agent,
+        cfg.fetch.timeout_seconds,
+    )
+    if mapping:
+        data.markdown = images.rewrite(data.markdown, mapping, base)
+        data.html = images.rewrite(data.html, mapping, base)
+
+
 def _write_article_file(data: writers.ArticleData, target: Path, fmt: str) -> None:
     if fmt == "md":
         target.write_text(writers.render_markdown(data), encoding="utf-8")
@@ -132,6 +147,8 @@ def save_articles(
                 next_no += 1
             data = to_data(a)
             stem = f"{a.file_number:03d}_{slugify(a.title, cfg.save.max_filename_length, cfg.save.transliterate_filenames)}"
+            if cfg.save.download_images and {"md", "html", "docx"} & set(fmts):
+                _localize_images(data, folder / "articles", f"{stem}_images", cfg)
             wrote_any = kept_existing = False
             for fmt in (f for f in fmts if f in ARTICLE_FORMATS):
                 target = unique_path(folder / "articles" / f"{stem}.{fmt}", cfg.save.on_conflict)

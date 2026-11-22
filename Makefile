@@ -1,4 +1,4 @@
-.PHONY: setup run test lint typecheck check searxng-up searxng-down clean-cache
+.PHONY: setup run test lint typecheck check searxng-up searxng-down clean-cache install-browser
 
 setup:
 	./scripts/setup.sh
@@ -26,3 +26,7 @@ searxng-down:
 
 clean-cache:
 	uv run python -m contentfetch.cli clear-cache
+
+install-browser:
+	uv sync --extra embeddings --extra pdf --extra browser
+	uv run playwright install chromium

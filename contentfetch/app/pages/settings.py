@@ -1,6 +1,283 @@
-"""Placeholder page (implemented in a later milestone)."""
+"""Settings: edits config.yaml; API keys go to .env only (never DB or logs)."""
 
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pandas as pd
 import streamlit as st
+from pydantic import ValidationError
+from sqlalchemy import text
 
-st.title("settings")
-st.info("Coming in a later milestone.")
+from contentfetch.app.state import engine
+from contentfetch.app.ui import searxng_ok
+from contentfetch.config import (
+    ALL_FORMATS,
+    ENV_PATH,
+    FORMAT_LABELS,
+    config_path,
+    get_config,
+    get_secrets,
+    load_config,
+    save_config,
+    write_env_key,
+)
+from contentfetch.core.extract.pdf import pdf_available
+from contentfetch.core.fetch.browser import playwright_available
+from contentfetch.core.rank.embeddings import embeddings_installed
+from contentfetch.core.urls import parse_domain_list
+
+st.title("⚙️ Settings")
+st.caption(f"Saved to `{config_path()}`. API keys are saved only to `{ENV_PATH}`.")
+
+cfg = load_config()  # fresh copy to edit
+secrets = get_secrets()
+
+tabs = st.tabs(
+    [
+        "Search",
+        "API keys",
+        "Defaults & output",
+        "Fetching",
+        "Ranking & domains",
+        "Languages",
+        "Maintenance",
+    ]
+)
+
+# --------------------------------------------------------------------------- search
+with tabs[0]:
+    providers: list[Any] = ["searxng", "brave", "tavily", "serpapi"]
+    cfg.search.provider = st.selectbox(
+        "Default search provider",
+        providers,
+        index=providers.index(cfg.search.provider),
+        format_func=lambda p: p + ("" if p == "searxng" or secrets.get(p) else " (needs API key)"),
+    )
+    cfg.search.searxng_url = st.text_input("SearXNG URL", cfg.search.searxng_url)
+    st.write(
+        "SearXNG status:",
+        "🟢 answering" if searxng_ok(cfg.search.searxng_url) else "🔴 not reachable",
+    )
+    c1, c2, c3, c4 = st.columns(4)
+    cfg.search.results_per_query = c1.number_input(
+        "Results per page", 1, 100, cfg.search.results_per_query
+    )
+    cfg.search.max_pages_per_query = c2.number_input(
+        "Pages per query", 1, 10, cfg.search.max_pages_per_query
+    )
+    cfg.search.max_queries = c3.number_input("Max query variants", 1, 30, cfg.search.max_queries)
+    cfg.search.candidate_multiplier = c4.number_input(
+        "Fetch up to N× articles", 1, 20, cfg.search.candidate_multiplier,
+        help="With 20 articles to save and 4×, up to 80 pages are fetched.",
+    )  # fmt: skip
+    na = st.text_area(
+        "Never treat as articles (video/social sites)", "\n".join(cfg.search.non_article_domains)
+    )
+    cfg.search.non_article_domains = parse_domain_list(na)
+
+# --------------------------------------------------------------------------- api keys
+with tabs[1]:
+    st.write("Optional. Each provider becomes selectable once its key is set. Keys are written to "
+             "`.env` (readable only by you) and are never shown again, stored in the database, or logged.")  # fmt: skip
+    for provider, label, url in (
+        ("brave", "Brave Search API", "https://brave.com/search/api/"),
+        ("tavily", "Tavily", "https://tavily.com/"),
+        ("serpapi", "SerpAPI", "https://serpapi.com/"),
+    ):
+        has = bool(secrets.get(provider))
+        c1, c2, c3 = st.columns([3, 1, 1])
+        new = c1.text_input(
+            f"{label} key {'(set ✓)' if has else '(not set)'}",
+            type="password",
+            key=f"key-{provider}",
+            placeholder="paste a new key to replace" if has else "paste key",
+            help=url,
+        )
+        if c2.button("Save key", key=f"save-{provider}", disabled=not new.strip()):
+            write_env_key(f"{provider}_api_key", new.strip())
+            st.toast(f"{label} key saved to .env")
+            st.rerun()
+        if has and c3.button("Remove", key=f"rm-{provider}"):
+            write_env_key(f"{provider}_api_key", "")
+            st.rerun()
+
+# --------------------------------------------------------------------------- defaults & output
+with tabs[2]:
+    d = cfg.defaults
+    c1, c2, c3 = st.columns(3)
+    langs = list(cfg.languages)
+    d.language = c1.selectbox(
+        "Default language", langs, index=langs.index(d.language) if d.language in langs else 0
+    )
+    d.region = c2.text_input("Default region", d.region, max_chars=2).upper()
+    d.date_filter = c3.selectbox("Default date filter", ["any", "year", "month", "week"],
+                                 index=["any", "year", "month", "week"].index(d.date_filter))  # fmt: skip
+    c1, c2 = st.columns(2)
+    d.max_articles = c1.number_input("Default articles to save", 1, 500, d.max_articles)
+    d.min_words = c2.number_input("Default minimum words", 0, 20_000, d.min_words, step=50)
+    fmt_options: list[Any] = list(ALL_FORMATS)
+    d.formats = st.multiselect("Default formats", fmt_options, default=list(d.formats),
+                               format_func=lambda f: FORMAT_LABELS[f])  # fmt: skip
+    d.output_dir = st.text_input("Output folder", d.output_dir)
+    d.auto_save = st.checkbox("Auto-save top results by default", d.auto_save)
+    st.markdown("**Files**")
+    c1, c2 = st.columns(2)
+    cfg.save.on_conflict = c1.radio(
+        "If a file already exists", ["suffix", "skip"], index=["suffix", "skip"].index(cfg.save.on_conflict),
+        format_func=lambda x: {"suffix": "Keep both (add -2, -3…)", "skip": "Skip the new file"}[x],
+    )  # fmt: skip
+    cfg.save.max_filename_length = c2.number_input(
+        "Max file name length", 20, 200, cfg.save.max_filename_length
+    )
+    cfg.save.transliterate_filenames = st.checkbox(
+        "Transliterate Cyrillic file names to Latin (як-зробити → yak-zrobyty)",
+        cfg.save.transliterate_filenames,
+    )
+    cfg.save.download_images = st.checkbox(
+        "Download article images next to the files (otherwise image links point to the web)",
+        cfg.save.download_images,
+    )
+
+# --------------------------------------------------------------------------- fetching
+with tabs[3]:
+    f = cfg.fetch
+    c1, c2, c3 = st.columns(3)
+    f.concurrency = c1.number_input("Parallel downloads", 1, 64, f.concurrency)
+    f.per_domain_delay_seconds = c2.number_input("Seconds between requests to one site", 0.0, 30.0,
+                                                 float(f.per_domain_delay_seconds), step=0.5)  # fmt: skip
+    f.timeout_seconds = c3.number_input("Timeout (s)", 1.0, 120.0, float(f.timeout_seconds))
+    c1, c2, c3 = st.columns(3)
+    f.retries = c1.number_input("Retries", 0, 10, f.retries)
+    f.cache_days = c2.number_input("Re-use fetched pages for (days)", 0, 365, f.cache_days)
+    f.max_page_bytes = (
+        int(c3.number_input("Max page size (MB)", 1, 50, max(1, f.max_page_bytes // 1_000_000)))
+        * 1_000_000
+    )
+    st.caption(
+        "robots.txt is always respected; pages behind logins, paywalls or CAPTCHAs are skipped, never bypassed."
+    )
+    cfg.extract.skip_listing_pages = st.checkbox(
+        "Skip listing/category pages", cfg.extract.skip_listing_pages
+    )
+    cfg.extract.near_duplicate_distance = st.slider(
+        "Near-duplicate sensitivity (SimHash distance; higher catches looser copies)", 0, 20,
+        cfg.extract.near_duplicate_distance,
+    )  # fmt: skip
+
+    st.markdown("**JavaScript-heavy pages (Playwright)**")
+    pw = playwright_available()
+    f.use_playwright = st.checkbox("Render pages in a headless browser when plain extraction finds too little",
+                                   f.use_playwright, disabled=not pw and not f.use_playwright)  # fmt: skip
+    if not pw:
+        st.caption("Not installed. In the project folder run:")
+        st.code("make install-browser", language="bash")
+    st.markdown("**PDF files**")
+    pdf = pdf_available()
+    f.enable_pdf = st.checkbox(
+        "Fetch and extract PDF documents", f.enable_pdf, disabled=not pdf and not f.enable_pdf
+    )
+    if not pdf:
+        st.code("uv sync --extra pdf", language="bash")
+    f.user_agent = st.text_input("User-Agent", f.user_agent)
+
+# --------------------------------------------------------------------------- ranking & domains
+with tabs[4]:
+    r = cfg.rank
+    emb = embeddings_installed()
+    r.use_embeddings = st.checkbox(
+        f"Semantic ranking with local embeddings ({r.embedding_model})"
+        + ("" if emb else " (not installed)"),
+        r.use_embeddings,
+    )
+    st.markdown("**Score weights** (relative; they are normalised)")
+    w = r.weights
+    cols = st.columns(6)
+    w.bm25 = cols[0].number_input("Keywords (BM25)", 0.0, 100.0, float(w.bm25))
+    w.semantic = cols[1].number_input("Meaning (semantic)", 0.0, 100.0, float(w.semantic))
+    w.title_headings = cols[2].number_input("Title & headings", 0.0, 100.0, float(w.title_headings))
+    w.freshness = cols[3].number_input("Freshness", 0.0, 100.0, float(w.freshness))
+    w.depth = cols[4].number_input("Depth", 0.0, 100.0, float(w.depth))
+    w.metadata = cols[5].number_input("Metadata", 0.0, 100.0, float(w.metadata))
+    st.markdown(
+        "**Trusted domains**: one per line as `domain bonus`, e.g. `developer.mozilla.org 10`"
+    )
+    trusted_txt = st.text_area(
+        "Trusted domains",
+        "\n".join(f"{k} {v:g}" for k, v in r.trusted_domains.items()),
+        label_visibility="collapsed",
+    )
+    trusted: dict[str, float] = {}
+    bad_lines = []
+    for line in trusted_txt.splitlines():
+        if not line.strip():
+            continue
+        m = re.match(r"^\s*(\S+)\s+(-?\d+(?:\.\d+)?)\s*$", line)
+        if m:
+            dom = parse_domain_list(m.group(1))
+            if dom:
+                trusted[dom[0]] = float(m.group(2))
+        else:
+            bad_lines.append(line)
+    if bad_lines:
+        st.warning("Ignored lines (expected `domain number`): " + ", ".join(bad_lines))
+    r.trusted_domains = trusted
+    blocked_txt = st.text_area(
+        "Always blocked domains (one per line)", "\n".join(r.blocked_domains)
+    )
+    r.blocked_domains = parse_domain_list(blocked_txt)
+
+# --------------------------------------------------------------------------- languages
+with tabs[5]:
+    st.write("Languages offered on the search page, with the rule-based query templates used for each. "
+             "`{kw}` is replaced by the primary keyword.")  # fmt: skip
+    lang_df = pd.DataFrame(
+        [{"code": k, "name": v, "templates": " ; ".join(cfg.query_templates.get(k, ["{kw}"]))}
+         for k, v in cfg.languages.items()]
+    )  # fmt: skip
+    edited = st.data_editor(
+        lang_df, num_rows="dynamic", hide_index=True, use_container_width=True,
+        column_config={
+            "code": st.column_config.TextColumn("Code (ISO 639-1)", max_chars=5, required=True),
+            "name": st.column_config.TextColumn("Name", required=True),
+            "templates": st.column_config.TextColumn("Query templates (separated by ;)", width="large"),
+        },
+    )  # fmt: skip
+    langs_new: dict[str, str] = {}
+    templates_new: dict[str, list[str]] = {}
+    for _, row in edited.iterrows():
+        code = str(row.get("code") or "").strip().lower()
+        if not code:
+            continue
+        langs_new[code] = str(row.get("name") or code).strip()
+        tpl = [t.strip() for t in str(row.get("templates") or "").split(";") if t.strip()]
+        templates_new[code] = [t for t in tpl if "{kw}" in t] or ["{kw}"]
+    if langs_new:
+        cfg.languages = langs_new
+        cfg.query_templates = templates_new
+
+# --------------------------------------------------------------------------- maintenance
+with tabs[6]:
+    with engine().connect() as conn:
+        n, size = conn.execute(
+            text("SELECT count(*), coalesce(sum(length(body)), 0) FROM pagecache")
+        ).one()
+    st.write(f"Page cache: {n} pages, {size / 1_000_000:.1f} MB")
+    if st.button("Clear page cache"):
+        with engine().begin() as conn:
+            conn.execute(text("DELETE FROM pagecache"))
+        st.toast("Cache cleared")
+        st.rerun()
+    st.write(f"Database: `{cfg.db_path}`  \nLogs: `{cfg.log_file}`")
+
+st.divider()
+if st.button("💾 Save settings", type="primary"):
+    try:
+        validated = type(cfg).model_validate(cfg.model_dump())
+    except ValidationError as e:
+        st.error(f"Not saved: {e}")
+    else:
+        save_config(validated)
+        get_config.cache_clear()
+        st.success("Settings saved. New searches use them right away.")

@@ -185,3 +185,22 @@ def test_saving_more_later_continues_numbering_and_never_overwrites(engine, cfg:
     sid2 = _seed(engine, cfg, ["md"])
     save_stage(engine, sid2, cfg)
     assert (Path(cfg.defaults.output_dir) / "2026-11-22_kava-vdoma_2" / "articles").exists()
+
+
+def test_download_images_rewrites_links(tmp_path: Path) -> None:
+    import httpx
+    import respx
+
+    from contentfetch.core.save import images
+
+    md = "Text ![a](https://img.test/a.png) and ![b](https://img.test/b.png) ![a](https://img.test/a.png)"
+    assert images.image_urls(md) == ["https://img.test/a.png", "https://img.test/b.png"]
+    with respx.mock:
+        respx.get("https://img.test/a.png").mock(
+            return_value=httpx.Response(200, content=b"PNG", headers={"content-type": "image/png"})
+        )
+        respx.get("https://img.test/b.png").mock(return_value=httpx.Response(404))
+        mapping = images.download_images(images.image_urls(md), tmp_path / "x_images", "UA")
+    assert list(mapping) == ["https://img.test/a.png"]
+    out = images.rewrite(md, mapping, tmp_path)
+    assert "](x_images/a-" in out and "https://img.test/b.png" in out  # failed one stays remote

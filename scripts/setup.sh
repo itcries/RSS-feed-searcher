@@ -89,12 +89,17 @@ else
 fi
 
 bold "3/6 Installing Python dependencies (first run downloads ~1.5 GB for embeddings)"
-if uv sync --extra embeddings --extra pdf; then
+extras=(--extra pdf)
+# Keep Playwright if it was installed earlier with `make install-browser`.
+if [[ -x .venv/bin/python ]] && .venv/bin/python -c "import playwright" 2>/dev/null; then
+  extras+=(--extra browser)
+fi
+if uv sync --extra embeddings "${extras[@]}"; then
   ok "Dependencies installed (with local embeddings)"
 else
   warn "Embedding dependencies failed to install (PyTorch may not support this Mac)."
   warn "Falling back to BM25-only ranking."
-  uv sync --extra pdf
+  uv sync "${extras[@]}"
 fi
 
 bold "4/6 Starting SearXNG in Docker"

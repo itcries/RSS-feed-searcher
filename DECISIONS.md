@@ -48,3 +48,20 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 
 ## Data locations
 - Database: `~/ContentFetch/contentfetch.db`; logs: `~/ContentFetch/logs/` (JSON lines, rotated at 5 MB × 5); output: `~/ContentFetch/output/`.
+
+## Added during the build (found by live testing)
+- **robots.txt user-agent groups match exactly** (RFC 9309). Python's `urllib.robotparser` matches by substring, so Wikipedia's rule for a bot named "Fetch" blocked "ContentFetch".
+- **Video/social hosts** (YouTube, TikTok, Instagram, Facebook, X, Pinterest, Vimeo, Telegram) are skipped at discovery with their own reason (`search.non_article_domains`).
+- **Listing detection** measures how much of the *extracted* text is link text. Measuring the whole page flagged real articles on sites with large menus.
+- **Question templates** ("how to {kw}", "як {kw}") are skipped when the keyword already starts with a question word.
+- **Titles** lose a trailing " | Site Name"; **author** fields are cut at job-title words ("Editor", "Експерт"…).
+- **Undated pages stay undated.** htmldate's extensive search guessed `YYYY-01-01` from copyright footers, so it is off.
+- **The embedding model loads from the local cache first**, so searches don't contact huggingface.co once it's downloaded.
+
+## Files & settings
+- `index.csv`, `index.json`, `skipped.csv` and `search_report.md` are app-owned summaries, regenerated from the DB on each save. Article files are never overwritten.
+- `skipped.csv` also lists ranked articles that were not selected (stage `selection`), so every found URL is accounted for.
+- Saving from the Settings page rewrites `config.yaml` without comments; option docs live in README → Configuration.
+- **Batch searches auto-save by default** (they're meant to run unattended); untick it to review each one on Results.
+- **Image download** (`save.download_images`, off by default) stores up to 30 images (≤ 8 MB each) per article in `NNN_<slug>_images/` and rewrites the Markdown/HTML links; failed images keep their web URL.
+- Robots.txt checking can't be turned off from the UI (config only), in keeping with "respect robots.txt".
