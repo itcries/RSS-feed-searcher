@@ -35,7 +35,7 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **Freshness** decays with a one-year half-life; articles without dates get a neutral 0.3.
 
 ## Saving
-- **File names:** Cyrillic is transliterated to Latin (Ukrainian national standard, KMU 2010) by default; set `save.transliterate_filenames: false` to keep Cyrillic. Max 80 characters; `/` and `:` are never used.
+- **File names keep Cyrillic** (changed at the user's request): `001_як-заварити-каву.md`. Transliteration (KMU 2010) is available with `save.transliterate_filenames: true`. Max 80 characters; `/`, `:` and apostrophes inside words are removed.
 - **Collisions:** existing files are never overwritten. `save.on_conflict: suffix` (default) adds `-2`, `-3`…; `skip` leaves the old file and records a skip.
 - **Front matter** is written by hand with JSON-escaped strings (valid YAML), and validated in tests with `yaml.safe_load`.
 - **Folder:** `<output>/<YYYY-MM-DD>_<keyword-slug>/`. A second search with the same keyword on the same day gets `_2`.
@@ -65,3 +65,15 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **Batch searches auto-save by default** (they're meant to run unattended); untick it to review each one on Results.
 - **Image download** (`save.download_images`, off by default) stores up to 30 images (≤ 8 MB each) per article in `NNN_<slug>_images/` and rewrites the Markdown/HTML links; failed images keep their web URL.
 - Robots.txt checking can't be turned off from the UI (config only), in keeping with "respect robots.txt".
+
+## Ukrainian focus (user request: ~90 % of the work is about Ukraine; Ukrainian sites in Ukrainian and Russian)
+- **Defaults:** languages `[uk, ru]` (Ukrainian preferred), region `UA`, "Ukrainian sites only" on, Cyrillic file names.
+- **No machine translation:** the Russian keyword is typed by the user (optional "keyword in other languages" fields; CSV `keyword_ru`). Without it, the Russian side sends only the bare keyword; mixing Russian templates with a Ukrainian keyword produced junk queries.
+- **Ukrainian site** = `.ua` zone (incl. `com.ua`, `org.ua`, …) + an editable list of Ukrainian sites outside `.ua`. The filter is skipped when the user gives include-only domains. Ukrainian sites get +5 points so they rank above equally good foreign pages when the filter is off.
+- **`.ru` and `.su` are blocked** by default (`search.blocked_tlds`); `.by` is not.
+- **Translation pairs:** a site's uk/ru versions of one article (found via `hreflang`) count as duplicates. The version in the first selected language is kept, unless `extract.keep_translations` is on. SimHash can't see cross-language copies, so this is a separate pass.
+- **Fair bilingual ranking:** BM25, title coverage and semantic similarity are computed per language keyword and the best is taken. In live testing, one mixed query let Russian pages win because their words were rarer in a mostly Ukrainian set (higher IDF).
+- **Dates written as Ukrainian/Russian text** are parsed from date-like elements or the article's first lines, only when no machine-readable date exists.
+- **Stemmer:** light suffix stripping for Ukrainian + Russian. Short verb endings (`-ет`, `-ит`…) are excluded because they cut nouns ("совет" → "сов").
+- **Existing databases** get the new columns via a small `ALTER TABLE` migration at startup.
+- The UI stays in English (not requested); everything the app writes keeps the article's language.

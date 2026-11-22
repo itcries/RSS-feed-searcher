@@ -58,12 +58,23 @@ def test_parse_csv_with_overrides_and_errors() -> None:
     assert len(items) == 1
     assert items[0].primary == "кава" and items[0].secondary == ["помел", "вода"]
     assert items[0].overrides == {
-        "language": "uk", "max_articles": 5, "date_filter": "year", "blocked_domains": ["pinterest.com"],
+        "language": "uk", "languages": ["uk"], "max_articles": 5, "date_filter": "year",
+        "blocked_domains": ["pinterest.com"],
     }  # fmt: skip
     assert len(errors) == 2 and errors[0].startswith("line 3")
     assert parse_batch_file("k.csv", b"foo,bar\n1,2\n")[1] == [
         "CSV needs a 'primary' (or 'keyword') column."
     ]
+
+
+def test_parse_csv_languages_and_keyword_variants() -> None:
+    data = "primary,languages,keyword_ru,ukrainian_only\nзаварити каву,uk ru,заварить кофе,так\n".encode()
+    [item], errors = parse_batch_file("k.csv", data)
+    assert not errors
+    assert item.overrides == {
+        "languages": ["uk", "ru"], "language": "uk",
+        "keyword_variants": {"ru": "заварить кофе"}, "ukrainian_only": True,
+    }  # fmt: skip
 
 
 # --- queue controls ---------------------------------------------------------------------

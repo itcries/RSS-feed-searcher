@@ -37,6 +37,25 @@ _FTS_SQL = [
 ]
 
 
+# Columns added after the first release: (table, column, SQL definition).
+# create_all() only creates missing tables, so existing databases get these via ALTER TABLE.
+_ADDED_COLUMNS = [
+    ("search", "languages", "JSON DEFAULT '[]'"),
+    ("search", "keyword_variants", "JSON DEFAULT '{}'"),
+    ("search", "ukrainian_only", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("article", "alternates", "JSON DEFAULT '[]'"),
+    ("article", "translation_of", "INTEGER"),
+]
+
+
+def _migrate(engine: Engine) -> None:
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+            if column not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
+
 def _on_connect(dbapi_conn: Any, _record: Any) -> None:
     cur = dbapi_conn.cursor()
     cur.execute("PRAGMA journal_mode=WAL")
@@ -73,6 +92,7 @@ def get_engine(db_path: Path | str) -> Engine:
 def init_db(engine: Engine) -> None:
     """Create tables and the FTS index (idempotent)."""
     SQLModel.metadata.create_all(engine)
+    _migrate(engine)
     with engine.begin() as conn:
         for stmt in _FTS_SQL:
             conn.execute(text(stmt))

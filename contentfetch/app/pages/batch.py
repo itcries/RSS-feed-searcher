@@ -36,14 +36,15 @@ with st.expander("➕ New batch", expanded=not list_batches(engine())):
     st.markdown(
         "**TXT**: one search per line: `primary keyword | secondary 1, secondary 2` "
         "(lines starting with `#` are ignored).  \n"
-        "**CSV**: a `primary` column, plus optional `secondary`, `language`, `region`, "
+        "**CSV**: a `primary` column, plus optional `secondary`, `languages` (e.g. `uk ru`), "
+        "`keyword_ru` / `keyword_uk` (the keyword in that language), `ukrainian_only`, `region`, "
         "`max_articles`, `date_filter`, `min_words`, `include_domains`, `blocked_domains`."
     )
     st.download_button(
         "Download CSV template",
-        "primary,secondary,language,max_articles,date_filter\n"
-        'cold brew coffee,"ratio, grind",en,10,year\n'
-        "як заварити каву,,uk,10,any\n",
+        "primary,secondary,languages,keyword_ru,max_articles,date_filter\n"
+        'як заварити каву,"помел, пропорції",uk ru,как заварить кофе,10,year\n'
+        "електромобілі в Україні,,uk ru,электромобили в Украине,10,any\n",
         file_name="batch_template.csv",
         mime="text/csv",
     )
@@ -51,11 +52,12 @@ with st.expander("➕ New batch", expanded=not list_batches(engine())):
     st.markdown("**Defaults** (CSV columns override them per row)")
     c1, c2, c3, c4 = st.columns(4)
     langs = list(cfg.languages)
-    language = c1.selectbox("Language", langs, index=langs.index(d.language) if d.language in langs else 0,
-                            format_func=lambda k: f"{cfg.languages[k]} ({k})")  # fmt: skip
+    languages = c1.multiselect("Languages", langs, default=[x for x in d.languages if x in langs],
+                               format_func=lambda k: cfg.languages[k])  # fmt: skip
     max_articles = c2.number_input("Articles per search", 1, 500, min(d.max_articles, 10))
     min_words = c3.number_input("Min words", 0, 20_000, d.min_words, step=50)
     date_filter = c4.selectbox("Published", ["any", "year", "month", "week"])
+    ukrainian_only = st.checkbox("Ukrainian sites only", value=d.ukrainian_sites_only)
     formats = st.multiselect("Save as", list(ALL_FORMATS), default=list(d.formats),
                              format_func=lambda f: FORMAT_LABELS[f])  # fmt: skip
     auto_save = st.checkbox("Save the top results automatically", value=True,
@@ -86,7 +88,8 @@ with st.expander("➕ New batch", expanded=not list_batches(engine())):
                     engine(),
                     name.strip() or "Batch",
                     items,
-                    dict(language=language, region=d.region, max_articles=int(max_articles),
+                    dict(language=(languages or [d.language])[0], languages=languages or [d.language],
+                         ukrainian_only=ukrainian_only, region=d.region, max_articles=int(max_articles),
                          date_filter=date_filter, min_words=int(min_words), formats=formats,
                          output_dir=d.output_dir, auto_save=auto_save, provider=cfg.search.provider),
                 )  # fmt: skip

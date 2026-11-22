@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
 
 from contentfetch.config import AppConfig, Secrets
-from contentfetch.core.discovery import discover, generate_queries
+from contentfetch.core.discovery import discover, plan_queries
 from contentfetch.core.extract.checks import (
     challenge_reason,
     date_reason,
@@ -45,6 +45,7 @@ from contentfetch.db.models import (
     SavedFile,
     Search,
     SearchStatus,
+    accepted_languages,
 )
 
 log = logging.getLogger(__name__)
@@ -155,11 +156,13 @@ async def discovery_stage(
         s.commit()
 
     adapter = make_adapter(search.provider, cfg, secrets)
-    templates = cfg.query_templates.get(search.language) or cfg.query_templates.get("en", ["{kw}"])
-    queries = generate_queries(
+    langs = accepted_languages(search)
+    queries = plan_queries(
         search.primary_keyword,
         search.secondary_keywords,
-        templates,
+        langs,
+        search.keyword_variants or {},
+        cfg.query_templates,
         search.include_domains,
         cfg.search.max_queries,
     )
@@ -171,7 +174,7 @@ async def discovery_stage(
             adapter,
             client,
             queries,
-            language=search.language,
+            language=langs[0],
             region=search.region,
             date_filter=search.date_filter,
             results_per_query=cfg.search.results_per_query,
@@ -181,6 +184,11 @@ async def discovery_stage(
             blocked_domains=blocked,
             enable_pdf=cfg.fetch.enable_pdf,
             non_article_domains=cfg.search.non_article_domains,
+            blocked_tlds=cfg.search.blocked_tlds,
+            ukrainian_only=search.ukrainian_only,
+            ukrainian_domains=cfg.search.ukrainian_domains,
+            accepted_languages=langs,
+            language_sections=cfg.search.language_sections,
         )
     finally:
         if own_client:
@@ -330,7 +338,7 @@ async def _process_candidate(
                 f"too short ({ex.word_count} words < {search.min_words})",
             )
         return
-    reason = language_reason(ex.language, search.language)
+    reason = language_reason(ex.language, accepted_languages(search))
     if reason:
         _skip(engine, cand.id, "extract", reason)
         return
@@ -377,6 +385,7 @@ async def _process_candidate(
                     markdown=ex.markdown,
                     html=ex.html,
                     headings=ex.headings,
+                    alternates=ex.alternates,
                     links=ex.links,
                     image_url=ex.image_url,
                     word_count=ex.word_count,
@@ -426,6 +435,66 @@ def near_duplicate_pass(engine: Engine, search_id: int, max_distance: int) -> in
     return len(dupes)
 
 
+def translation_pass(engine: Engine, search_id: int, languages: list[str]) -> int:
+    """Same article in two languages on one site (hreflang): keep the preferred language.
+
+    Preference follows the search's language order (first = primary); ties keep the longer.
+    Returns how many translations were set aside.
+    """
+    rank_of = {lang: i for i, lang in enumerate(languages)}
+    with Session(engine) as s:
+        arts = [
+            a
+            for a in s.exec(
+                select(Article).where(
+                    Article.search_id == search_id, col(Article.duplicate_of).is_(None)
+                )
+            ).all()
+            if a.id is not None
+        ]
+        by_url: dict[str, Article] = {}
+        for a in arts:
+            for u in (a.url, a.final_url, a.canonical_url):
+                if u:
+                    by_url[normalize_url(u)] = a
+        removed: set[int] = set()
+        n = 0
+        for a in arts:
+            if a.id in removed:
+                continue
+            for alt in a.alternates or []:
+                b = by_url.get(normalize_url(alt.get("url", "")))
+                if b is None or b.id == a.id or b.id in removed or a.language == b.language:
+                    continue
+
+                def pref(x: Article) -> tuple[int, int]:
+                    return (rank_of.get(x.language or "", 99), -x.word_count)
+
+                keep, drop = (a, b) if pref(a) <= pref(b) else (b, a)
+                assert drop.id is not None
+                drop.duplicate_of = keep.id
+                drop.translation_of = keep.id
+                drop.selected = False
+                s.add(drop)
+                c = s.get(Candidate, drop.candidate_id)
+                if c is not None:
+                    c.status = CandidateStatus.SKIPPED
+                    c.skip_stage = "dedupe"
+                    c.skip_reason = (
+                        f"{drop.language} version of article #{keep.id} "
+                        f"({keep.language} version kept)"
+                    )
+                    s.add(c)
+                removed.add(drop.id)
+                n += 1
+                if drop is a:
+                    break
+        s.commit()
+    if n:
+        recount(engine, search_id)
+    return n
+
+
 async def fetch_stage(
     engine: Engine,
     search_id: int,
@@ -468,6 +537,8 @@ async def fetch_stage(
     if stopped:
         raise StopRequested()
     near_duplicate_pass(engine, search_id, cfg.extract.near_duplicate_distance)
+    if not cfg.extract.keep_translations:
+        translation_pass(engine, search_id, accepted_languages(search))
     recount(engine, search_id)
 
 
@@ -480,7 +551,13 @@ def rank_stage(engine: Engine, search_id: int, cfg: AppConfig) -> None:
 
     search = get_search(engine, search_id)
     set_status(engine, search_id, SearchStatus.RANKING)
-    keywords = [search.primary_keyword, *search.secondary_keywords]
+    primary_group = [search.primary_keyword, *search.secondary_keywords]
+    groups = [primary_group] + [
+        [v]
+        for lang, v in (search.keyword_variants or {}).items()
+        if v.strip() and lang in accepted_languages(search)
+    ]
+    keywords = [k for g in groups for k in g]
     with Session(engine) as s:
         arts = s.exec(
             select(Article).where(
@@ -503,7 +580,13 @@ def rank_stage(engine: Engine, search_id: int, cfg: AppConfig) -> None:
             for a in arts
             if a.id is not None
         ]
-        scored = sorted(score_documents(docs, keywords, cfg.rank), key=lambda x: -x.score)
+        scored = sorted(
+            score_documents(
+                docs, keywords, cfg.rank, keyword_groups=groups,
+                ukrainian_domains=cfg.search.ukrainian_domains,
+            ),
+            key=lambda x: -x.score,
+        )  # fmt: skip
         by_id = {a.id: a for a in arts}
         for pos, sc in enumerate(scored, start=1):
             a = by_id[sc.id]

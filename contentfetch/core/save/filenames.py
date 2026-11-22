@@ -43,9 +43,14 @@ def transliterate(text: str) -> str:
     return "".join(out)
 
 
-def slugify(text: str, max_length: int = 80, transliterate_cyrillic: bool = True) -> str:
-    """Lowercase, hyphenated, filesystem-safe slug. Never empty, never contains ``/`` or ``:``."""
+def slugify(text: str, max_length: int = 80, transliterate_cyrillic: bool = False) -> str:
+    """Lowercase, hyphenated, filesystem-safe slug. Never empty, never contains ``/`` or ``:``.
+
+    Cyrillic is kept by default (``як-заварити-каву``); with ``transliterate_cyrillic`` it
+    becomes Latin (``yak-zavaryty-kavu``).
+    """
     text = unicodedata.normalize("NFC", text or "")
+    text = re.sub(r"(?<=\w)[" + _APOSTROPHES + r"](?=\w)", "", text)  # здоров'я → здоровя
     if transliterate_cyrillic:
         text = transliterate(text)
         text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")

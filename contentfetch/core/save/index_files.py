@@ -70,7 +70,11 @@ def render_report(
         f"- **Search started:** {search['created_at']}",
         f"- **Primary keyword:** {search['primary_keyword']}",
         f"- **Secondary keywords:** {', '.join(sec) if sec else '-'}",
-        f"- **Language / region:** {search['language']} / {search.get('region') or 'any'}",
+        f"- **Languages / region:** {', '.join(search.get('languages') or [search['language']])}"
+        f" / {search.get('region') or 'any'}",
+        f"- **Keyword in other languages:** "
+        f"{', '.join(f'{k}: {v}' for k, v in (search.get('keyword_variants') or {}).items()) or '-'}",
+        f"- **Ukrainian sites only:** {'yes' if search.get('ukrainian_only') else 'no'}",
         f"- **Provider:** {stats.get('provider', search.get('provider'))}",
         f"- **Date filter:** {search['date_filter']}",
         f"- **Min words:** {search['min_words']}",

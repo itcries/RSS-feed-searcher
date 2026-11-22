@@ -30,22 +30,40 @@ st.caption(
 searxng_warning()
 
 with st.form("new_search", border=True):
-    primary = st.text_input(
-        "Primary keyword *", placeholder="e.g. cold brew coffee / як заварити каву"
-    )
-    secondary = st.text_input(
-        "Secondary keywords (optional, comma-separated)", placeholder="e.g. ratio, grind size"
-    )
-    c1, c2, c3 = st.columns(3)
     langs = list(cfg.languages)
-    language = c1.selectbox(
-        "Language",
+    languages = st.multiselect(
+        "Article languages (the first one is preferred when a site has both versions)",
         langs,
-        index=langs.index(d.language) if d.language in langs else 0,
+        default=[x for x in d.languages if x in langs] or langs[:1],
         format_func=lambda k: f"{cfg.languages[k]} ({k})",
     )
-    region = c2.text_input(
-        "Region (country code, optional)", value=d.region, max_chars=2, placeholder="US, UA…"
+    primary = st.text_input(
+        "Keyword * (in the first language)", placeholder="напр. як заварити каву"
+    )
+    secondary = st.text_input(
+        "Secondary keywords (optional, comma-separated)", placeholder="напр. помел, пропорції"
+    )
+    with st.expander(
+        "The same keyword in other languages (recommended for Russian)", expanded=True
+    ):
+        st.caption(
+            "No automatic translation: type the keyword the way people search in that language. "
+            "Used for that language's queries and for ranking. Empty = the keyword above is "
+            "searched as-is in that language."
+        )
+        vcols = st.columns(len(langs))
+        variants = {
+            k: vcols[i].text_input(f"{cfg.languages[k]} ({k})", key=f"variant-{k}",
+                                   placeholder="напр. как заварить кофе" if k == "ru" else "")
+            for i, k in enumerate(langs)
+        }  # fmt: skip
+    ukrainian_only = st.checkbox(
+        "Ukrainian sites only (.ua domains + the Ukrainian sites list in Settings)",
+        value=d.ukrainian_sites_only,
+    )
+    c1, c3 = st.columns(2)
+    region = c1.text_input(
+        "Region (country code, optional)", value=d.region, max_chars=2, placeholder="UA"
     )
     date_filter = c3.selectbox(
         "Published",
@@ -86,7 +104,9 @@ with st.form("new_search", border=True):
 if submitted:
     errors = []
     if not primary.strip():
-        errors.append("Enter a primary keyword.")
+        errors.append("Enter a keyword.")
+    if not languages:
+        errors.append("Pick at least one article language.")
     if not formats:
         errors.append("Pick at least one output format.")
     if region and not region.isalpha():
@@ -98,7 +118,14 @@ if submitted:
             engine(),
             primary_keyword=" ".join(primary.split()),
             secondary_keywords=[s.strip() for s in secondary.split(",") if s.strip()],
-            language=language,
+            language=languages[0] if languages else d.language,
+            languages=languages,
+            keyword_variants={
+                k: " ".join(v.split())
+                for k, v in variants.items()
+                if v.strip() and k in languages and k != (languages[0] if languages else "")
+            },
+            ukrainian_only=ukrainian_only,
             region=region.upper().strip(),
             max_articles=int(max_articles),
             date_filter=date_filter,

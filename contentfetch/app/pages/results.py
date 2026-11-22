@@ -209,7 +209,7 @@ with tab_articles:
                 parts = {
                     k: v
                     for k, v in (a.score_parts or {}).items()
-                    if k not in ("trusted_bonus", "relevance_gate")
+                    if k not in ("trusted_bonus", "relevance_gate", "ukrainian_bonus")
                 }
                 if parts:
                     st.caption(f"Score {a.score:.0f} / 100 — components (0–1):")

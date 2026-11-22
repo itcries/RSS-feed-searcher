@@ -19,6 +19,7 @@ _CHALLENGE_MARKERS = [
         r"px-captcha|_pxCaptcha|perimeterx",
         r"g-recaptcha|h-captcha|hcaptcha\.com/1/api",
         r"ddos-guard|sucuri website firewall",
+        r"<title>[^<]*(перевірка браузера|проверка браузера|доступ заборонено|доступ запрещ[её]н|ви робот|вы робот)[^<]*</title>",
     )
 ]
 _PAYWALL_MARKERS = [
@@ -27,10 +28,12 @@ _PAYWALL_MARKERS = [
         r"[\"']isAccessibleForFree[\"']\s*:\s*[\"']?false",
         r"class=[\"'][^\"']*\b(paywall|piano-paywall|tp-modal|subscriber-only|premium-content|meteredContent)\b",
         r"<meta[^>]+name=[\"']?(article:content_tier)[\"']?[^>]+content=[\"']?(locked|metered)",
+        r"оформ(іть|ите)\s+(передплату|підписку|подписку)|доступно\s+(лише|тільки|только)\s+(для\s+)?(передплатників|підписників|подписчиков)",
+        r"(читайте|продовження|продолжение)[^<]{0,40}(з|с)\s+(передплатою|підпискою|подпиской)",
     )
 ]
 _LISTING_PATH = re.compile(
-    r"/(tag|tags|category|categories|topic|topics|author|authors|archive|archives|search|label|rubric|rubrika)(/[^/]+)?/?$",
+    r"/(tag|tags|teg|tegi|category|categories|kategoriya|kategoriia|topic|topics|tema|temy|author|authors|avtor|archive|archives|arkhiv|arhiv|search|poisk|poshuk|label|rubric|rubrics|rubrika|rubriky|rubriki|razdel|rozdil)(/[^/]+)?/?$",
     re.I,
 )
 _PAGED_PATH = re.compile(r"/page/\d+/?$", re.I)
@@ -107,11 +110,14 @@ def listing_reason(
     return None
 
 
-def language_reason(detected: str | None, expected: str) -> str | None:
-    if not expected or not detected:
+def language_reason(detected: str | None, expected: str | list[str]) -> str | None:
+    """Skip reason when the article's language isn't one of the accepted ones."""
+    accepted = [expected] if isinstance(expected, str) else list(expected)
+    accepted = [a.split("-")[0].lower() for a in accepted if a]
+    if not accepted or not detected:
         return None
-    if detected.split("-")[0].lower() != expected.split("-")[0].lower():
-        return f"wrong language ({detected}, expected {expected})"
+    if detected.split("-")[0].lower() not in accepted:
+        return f"wrong language ({detected}, expected {' or '.join(accepted)})"
     return None
 
 

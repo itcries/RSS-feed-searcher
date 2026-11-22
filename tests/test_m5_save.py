@@ -48,10 +48,12 @@ def test_transliteration_kmu_2010_examples() -> None:
 
 def test_slugify_safe_for_macos() -> None:
     s = slugify("Як приготувати каву: поради / 2026")
-    assert s == "yak-pryhotuvaty-kavu-porady-2026"
+    assert s == "як-приготувати-каву-поради-2026"
+    assert slugify("Кава і здоров'я — «огляд»") == "кава-і-здоровя-огляд"
+    assert slugify("Что такое кофе? Ёмкий обзор") == "что-такое-кофе-ёмкий-обзор"
+    assert slugify("Як приготувати каву", transliterate_cyrillic=True) == "yak-pryhotuvaty-kavu"
     assert "/" not in slugify("a/b:c") and ":" not in slugify("a/b:c")
-    kept = slugify("Кава: поради", transliterate_cyrillic=False)
-    assert kept == "кава-поради"
+    assert len(slugify("слово " * 100, max_length=40)) <= 40
     long = slugify("word " * 100, max_length=40)
     assert len(long) <= 40 and not long.endswith("-")
     assert slugify("!!!") == "untitled"
@@ -124,13 +126,13 @@ def test_save_stage_writes_folder_structure(engine, cfg: AppConfig) -> None:
     sid = _seed(engine, cfg, ["md", "json", "html", "txt", "docx", "merged_md", "merged_docx"])
     save_stage(engine, sid, cfg)
 
-    folder = Path(cfg.defaults.output_dir) / "2026-11-22_kava-vdoma"
+    folder = Path(cfg.defaults.output_dir) / "2026-11-22_кава-вдома"
     names = sorted(p.name for p in (folder / "articles").iterdir())
     assert names[:5] == [
-        "001_yak-zavaryty-kavu.docx", "001_yak-zavaryty-kavu.html", "001_yak-zavaryty-kavu.json",
-        "001_yak-zavaryty-kavu.md", "001_yak-zavaryty-kavu.txt",
+        "001_як-заварити-каву.docx", "001_як-заварити-каву.html", "001_як-заварити-каву.json",
+        "001_як-заварити-каву.md", "001_як-заварити-каву.txt",
     ]  # fmt: skip
-    assert "002_yak-zavaryty-kavu.md" in names  # same title, different number: no clash
+    assert "002_як-заварити-каву.md" in names  # same title, different number: no clash
     assert not any(n.startswith("003") for n in names)  # not selected
     for f in (
         "index.csv",
@@ -146,7 +148,7 @@ def test_save_stage_writes_folder_structure(engine, cfg: AppConfig) -> None:
     assert [r["number"] for r in rows] == ["1", "2"]
     assert (
         rows[0]["title"] == "Як заварити каву"
-        and "articles/001_yak-zavaryty-kavu.md" in rows[0]["files"]
+        and "articles/001_як-заварити-каву.md" in rows[0]["files"]
     )
     assert json.loads((folder / "index.json").read_text())[0]["relevance_score"] == 89
 
@@ -163,7 +165,7 @@ def test_save_stage_writes_folder_structure(engine, cfg: AppConfig) -> None:
     )
     assert "## Contents" in (folder / "all_articles.md").read_text()
     assert (
-        Document(str(folder / "articles/001_yak-zavaryty-kavu.docx")).paragraphs[0].text
+        Document(str(folder / "articles/001_як-заварити-каву.docx")).paragraphs[0].text
         == "Як заварити каву"
     )
 
@@ -178,13 +180,13 @@ def test_saving_more_later_continues_numbering_and_never_overwrites(engine, cfg:
     with Session(engine) as s:
         third = s.exec(select(Article).where(Article.title == "Третя стаття")).one()
     save_stage(engine, sid, cfg, [third.id])  # type: ignore[list-item]
-    folder = Path(cfg.defaults.output_dir) / "2026-11-22_kava-vdoma" / "articles"
-    assert (folder / "003_tretia-stattia.md").exists()
+    folder = Path(cfg.defaults.output_dir) / "2026-11-22_кава-вдома" / "articles"
+    assert (folder / "003_третя-стаття.md").exists()
 
     # A second search with the same keyword on the same day gets its own folder.
     sid2 = _seed(engine, cfg, ["md"])
     save_stage(engine, sid2, cfg)
-    assert (Path(cfg.defaults.output_dir) / "2026-11-22_kava-vdoma_2" / "articles").exists()
+    assert (Path(cfg.defaults.output_dir) / "2026-11-22_кава-вдома_2" / "articles").exists()
 
 
 def test_download_images_rewrites_links(tmp_path: Path) -> None:

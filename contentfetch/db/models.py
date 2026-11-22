@@ -57,7 +57,12 @@ class Search(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     primary_keyword: str
     secondary_keywords: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    language: str = "en"
+    language: str = "uk"  # primary language (its version wins over translations)
+    # Accepted article languages; empty in old rows means [language].
+    languages: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # The keyword written in other languages, e.g. {"ru": "как заварить кофе"} (no auto-translation).
+    keyword_variants: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON))
+    ukrainian_only: bool = False
     region: str = ""
     max_articles: int = 20
     date_filter: str = "any"
@@ -83,6 +88,11 @@ class Search(SQLModel, table=True):
     n_skipped: int = 0
     n_saved: int = 0
     finished_at: datetime | None = None
+
+
+def accepted_languages(search: Search) -> list[str]:
+    """The article languages a search accepts (old rows only have ``language``)."""
+    return list(search.languages or [search.language])
 
 
 class Candidate(SQLModel, table=True):
@@ -122,6 +132,9 @@ class Article(SQLModel, table=True):
     headings: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
     links: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSON))
     image_url: str | None = None
+    # hreflang alternates: [{"lang": "ru", "url": "..."}] (same article in other languages)
+    alternates: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSON))
+    translation_of: int | None = None  # set when this is another-language copy of a kept article
     word_count: int = 0
     simhash: str = ""  # 64-bit hex
     extractor: str = "trafilatura"

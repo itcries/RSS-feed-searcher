@@ -47,6 +47,7 @@ class Extracted:
     canonical_url: str | None = None
     image_url: str | None = None
     headings: list[dict[str, object]] = field(default_factory=list)
+    alternates: list[dict[str, str]] = field(default_factory=list)
     links: list[dict[str, str]] = field(default_factory=list)
     word_count: int = 0
     extractor: str = "trafilatura"
@@ -150,6 +151,30 @@ def clean_author(author: str | None) -> str | None:
         words = words[:3]
     a = " ".join(words).strip(" ,;|-")
     return a[:120] or None
+
+
+_ALT_RE = re.compile(r"<link\b[^>]*\bhreflang=[\"']?([A-Za-z-]+)[^>]*>", re.I)
+
+
+def find_alternates(html: str, page_url: str) -> list[dict[str, str]]:
+    """``<link rel="alternate" hreflang=…>`` versions of this page in other languages."""
+    from urllib.parse import urljoin
+
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for m in _ALT_RE.finditer(html[:300_000]):
+        tag = m.group(0)
+        if "alternate" not in tag.lower():
+            continue
+        h = _HREF_RE.search(tag)
+        lang = m.group(1).split("-")[0].lower()
+        if not h or lang in ("x", ""):  # x-default
+            continue
+        url = urljoin(page_url, h.group(1).strip())
+        if url not in seen:
+            seen.add(url)
+            out.append({"lang": lang, "url": url})
+    return out
 
 
 def find_canonical(html: str) -> str | None:
@@ -260,6 +285,10 @@ def extract_article(html: str, url: str) -> Extracted | None:
 
     md = _clean_markdown(md or text)
     published, updated = find_dates(html, url)
+    if published is None:  # dates written as Ukrainian/Russian text
+        from contentfetch.core.extract.dates import find_text_date
+
+        published = find_text_date(html, text)
     lang = getattr(meta, "language", None)
     detected, conf = detect_language(text)
     if detected and (conf >= 0.6 or not lang):
@@ -280,6 +309,7 @@ def extract_article(html: str, url: str) -> Extracted | None:
         canonical_url=find_canonical(html),
         image_url=(getattr(meta, "image", None) or None),
         headings=parse_headings(md),
+        alternates=find_alternates(html, url),
         links=parse_links(md, url),
         word_count=count_words(text),
         extractor=extractor,

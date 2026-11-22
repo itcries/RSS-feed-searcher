@@ -5,14 +5,23 @@ search:
   provider: searxng            # searxng | brave | tavily | serpapi
   searxng_url: http://localhost:8888
   results_per_query: 20
-  max_pages_per_query: 2       # result pages to request per query
-  max_queries: 8               # max generated query variants per search
+  max_pages_per_query: 3       # result pages to request per query
+  max_queries: 8               # max generated query variants per search language
   candidate_multiplier: 4      # fetch up to N x "articles to save" candidates
   non_article_domains: [youtube.com, youtu.be, tiktok.com, instagram.com, facebook.com, x.com, twitter.com, pinterest.com, vimeo.com, t.me]
+  # Ukrainian sites outside .ua (for "Ukrainian sites only" and the .ua bonus). Add your own.
+  ukrainian_domains: [uk.wikipedia.org, liga.net, censor.net, obozrevatel.com, unian.net, suspilne.media, kyivindependent.com, zn.ua, lb.ua, nv.ua, pravda.com.ua, epravda.com.ua, dou.ua, ain.ua, itc.ua, dev.ua, babel.ua, hromadske.ua, texty.org.ua, rbc.ua, tsn.ua, 24tv.ua]
+  blocked_tlds: [ru, su]       # never fetch these top-level domains
+  language_sections:           # URL path segments marking a site's language section (site.ua/ru/...)
+    ru: [ru, rus]
+    uk: [ua, uk, ukr]
+    en: [en, eng]
 
 defaults:
-  language: en
-  region: ""                   # e.g. US, GB, UA; empty = any
+  language: uk                 # primary language: its version is kept when a site has uk + ru copies
+  languages: [uk, ru]          # article languages accepted by default
+  region: UA                   # country code; empty = any
+  ukrainian_sites_only: true   # only .ua domains + search.ukrainian_domains
   max_articles: 20
   date_filter: any             # any | year | month | week
   min_words: 300
@@ -21,8 +30,9 @@ defaults:
   auto_save: false
 
 languages:                     # languages offered in the UI
-  en: English
   uk: Українська
+  ru: Русский
+  en: English
 
 fetch:
   concurrency: 8
@@ -40,6 +50,7 @@ fetch:
 extract:
   skip_listing_pages: true
   near_duplicate_distance: 10  # SimHash Hamming distance (0-64); lower = stricter
+  keep_translations: false     # true = keep both the uk and ru version of the same article
 
 rank:
   embedding_model: paraphrase-multilingual-MiniLM-L12-v2
@@ -53,16 +64,18 @@ rank:
     metadata: 8
   trusted_domains: {}          # e.g. {"developer.mozilla.org": 10}
   blocked_domains: []          # always excluded, e.g. ["pinterest.com"]
+  ukrainian_site_bonus: 5      # score points for .ua / known Ukrainian sites
 
 save:
   on_conflict: suffix          # suffix | skip  (existing files are never overwritten)
-  transliterate_filenames: true
+  transliterate_filenames: false  # keep Cyrillic in file names
   max_filename_length: 80
   download_images: false
 
 query_templates:               # rule-based query variants; {kw} = primary keyword
   en: ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}", "{kw} explained", "{kw} tips", "{kw} best practices"]
-  uk: ["{kw}", "{kw} посібник", "як {kw}", "що таке {kw}", "{kw} пояснення", "{kw} поради"]
+  uk: ["{kw}", "що таке {kw}", "як {kw}", "{kw} поради", "{kw} інструкція", "{kw} огляд", "{kw} в Україні", "{kw} посібник", "{kw} пояснення"]
+  ru: ["{kw}", "что такое {kw}", "как {kw}", "{kw} советы", "{kw} инструкция", "{kw} обзор", "{kw} в Украине", "{kw} руководство"]
 
 logging:
   level: INFO

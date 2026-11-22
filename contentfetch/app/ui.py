@@ -29,7 +29,10 @@ STATUS_LABEL: dict[str, str] = {
 
 def search_label(s: Search) -> str:
     when = s.created_at.strftime("%Y-%m-%d %H:%M")
-    return f"#{s.id} · {s.primary_keyword} · {s.language} · {when} · {STATUS_LABEL.get(s.status, s.status)}"
+    langs = "+".join(s.languages or [s.language])
+    return (
+        f"#{s.id} · {s.primary_keyword} · {langs} · {when} · {STATUS_LABEL.get(s.status, s.status)}"
+    )
 
 
 def pick_search(key: str, statuses: tuple[str, ...] | None = None) -> Search | None:

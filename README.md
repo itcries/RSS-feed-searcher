@@ -11,7 +11,7 @@ Everything runs on your Mac. Search goes through your own SearXNG instance in Do
 - **Save:** Markdown with YAML front matter, JSON, clean HTML, TXT, DOCX, and merged files with a table of contents, plus `index.csv`, `skipped.csv` and `search_report.md`
 - **Browse:** library with full-text search, re-export, ZIP download, batch mode for many keywords
 
-Works with English and Ukrainian out of the box (more languages: Settings → Languages).
+**Built for Ukrainian sites in Ukrainian and Russian.** By default a search accepts Ukrainian and Russian articles from Ukrainian sites (.ua plus a list of known Ukrainian sites), blocks `.ru`/`.su` domains, and keeps Cyrillic in file names. English works too, and you can add languages in Settings.
 
 ---
 
@@ -49,12 +49,12 @@ This starts Docker and SearXNG if needed, then opens the app at **http://localho
 
 ## Use
 
-1. **New Search:** enter a primary keyword (and optional secondary keywords), language, how many articles to save, date range, minimum length, domain filters, formats and output folder, then press **Start**. Progress updates live; you can pause, resume or cancel.
+1. **New Search:** pick the article languages (default Ukrainian + Russian; the first one is preferred), type the keyword in that language and, ideally, the same keyword in Russian (e.g. `як вибрати кавоварку` / `как выбрать кофеварку`). There is no automatic translation; each language gets its own queries. Choose how many articles to save, the date range, minimum length, "Ukrainian sites only", domain filters, formats and output folder, then press **Start**. Progress updates live; you can pause, resume or cancel.
 2. **Results:** when ranking is done, review the table (click headers to sort, filter by score/site/language). The top N are pre-ticked; tick or untick **Save**, preview any article next to its metadata and score breakdown, then press **Save selected**. The **Skipped** tab lists every rejected page with its reason. **Re-run steps** can re-rank, re-extract or search again.
    With **Auto-save** ticked on New Search, the top N are saved without review.
 3. **Library:** search inside every saved article (all words must match; `"quotes"` for a phrase), filter by keyword, site, language and publish date, then open the file, reveal it in Finder, read it inline or open the original.
 4. **Export:** write a search's saved articles again in other formats, regenerate the index files, or download the folder as a ZIP.
-5. **Batch Mode:** upload a TXT (one search per line: `keyword | secondary, secondary`) or CSV (`primary` column, optional `secondary`, `language`, `region`, `max_articles`, `date_filter`, `min_words`, `include_domains`, `blocked_domains`). Searches run one after another in the background; pause/resume all, retry failed ones, cancel the rest. Jobs continue if you close the browser and resume after a restart.
+5. **Batch Mode:** upload a TXT (one search per line: `keyword | secondary, secondary`) or CSV (`primary` column, optional `secondary`, `languages` such as `uk ru`, `keyword_ru`/`keyword_uk`, `ukrainian_only`, `region`, `max_articles`, `date_filter`, `min_words`, `include_domains`, `blocked_domains`). The page has a template to download. Searches run one after another in the background; pause/resume all, retry failed ones, cancel the rest. Jobs continue if you close the browser and resume after a restart.
 6. **Settings:** everything below, plus API keys.
 
 ### Output
@@ -78,7 +78,18 @@ Markdown files start with YAML front matter (`title`, `url`, `site_name`, `autho
 
 Article files are **never overwritten**. A name clash gets `-2`, `-3`… (or is skipped, see `save.on_conflict`). Saving more articles later continues the numbering. The index files and report are regenerated from the database each time you save.
 
-Cyrillic titles are transliterated with the official Ukrainian system (`Як заварити каву` → `001_yak-zavaryty-kavu.md`). Set `save.transliterate_filenames: false` to keep Cyrillic names.
+File names keep Cyrillic (`Як заварити каву` → `001_як-заварити-каву.md`). Characters that are unsafe on macOS are removed, and apostrophes inside words are dropped (`здоров'я` → `здоровя`). To get Latin names with the official Ukrainian transliteration (`001_yak-zavaryty-kavu.md`) instead, set `save.transliterate_filenames: true`.
+
+### Ukrainian and Russian specifics
+
+- **Queries per language:** Ukrainian templates (`що таке …`, `… поради`, `… в Україні`…) and Russian ones (`что такое …`, `… советы`, `… в Украине`…), sent to SearXNG as `uk-UA` / `ru-UA`. Without a Russian keyword, only the bare keyword is sent in Russian.
+- **Ukrainian sites only** (default on): `.ua`/`.com.ua`/… domains plus `search.ukrainian_domains` (e.g. liga.net, censor.net, uk.wikipedia.org; add your own). Everything else is skipped with a reason. `.ru` and `.su` domains are always blocked (`search.blocked_tlds`). Ukrainian sites also get +5 score points (`rank.ukrainian_site_bonus`).
+- **One article, two languages:** when a site publishes the same article in Ukrainian and Russian (linked via `hreflang`), only the version in your preferred language is kept, and the other is listed as skipped. Turn on `extract.keep_translations` to keep both.
+- **Language sections:** if you search only one language, URLs like `site.ua/ru/…` are skipped before downloading.
+- **Language check:** articles are checked as Ukrainian or Russian (the two are told apart reliably); anything else is skipped.
+- **Dates written in words**, like `12 вересня 2026 р.` or `3 марта 2025 г.`, are read when a page has no machine-readable date.
+- **Ukrainian/Russian paywall and CAPTCHA texts** (`оформіть передплату`, `доступно только для подписчиков`, `Перевірка браузера`…) are recognised and skipped.
+- **Ranking:** Ukrainian and Russian articles compete fairly. Keyword scores, title matching and semantic similarity use the matching language's keyword, and the light stemmer handles common Ukrainian and Russian endings (`каву`/`кава`, `статьи`/`статья`).
 
 ---
 
@@ -90,12 +101,17 @@ Cyrillic titles are transliterated with the official Ukrainian system (`Як з�
 |---|---|---|---|
 | `search` | `provider` | `searxng` | `searxng`, `brave`, `tavily`, `serpapi` (API ones need a key) |
 | | `searxng_url` | `http://localhost:8888` | |
-| | `results_per_query` / `max_pages_per_query` | 20 / 2 | results requested per query |
-| | `max_queries` | 8 | query variants per search |
+| | `results_per_query` / `max_pages_per_query` | 20 / 3 | results requested per query |
+| | `max_queries` | 8 | query variants per search language |
 | | `candidate_multiplier` | 4 | fetch at most N × "articles to save" pages |
 | | `non_article_domains` | YouTube, TikTok, … | skipped as "video/social media page" |
-| `defaults` | `language`, `region`, `max_articles`, `date_filter`, `min_words`, `formats`, `output_dir`, `auto_save` | en, –, 20, any, 300, md+json, `~/ContentFetch/output`, false | New Search form defaults |
-| `languages` | | `en`, `uk` | languages offered in the UI |
+| | `ukrainian_domains` | liga.net, censor.net, uk.wikipedia.org, … | Ukrainian sites outside `.ua` |
+| | `blocked_tlds` | `ru`, `su` | never fetched |
+| | `language_sections` | `ru: [ru, rus]`, `uk: [ua, uk, ukr]`, … | URL path markers of a site's language sections |
+| `defaults` | `languages`, `language` | `[uk, ru]`, `uk` | accepted article languages; the first is preferred |
+| | `ukrainian_sites_only` | true | only .ua + `ukrainian_domains` |
+| | `region`, `max_articles`, `date_filter`, `min_words`, `formats`, `output_dir`, `auto_save` | UA, 20, any, 300, md+json, `~/ContentFetch/output`, false | New Search form defaults |
+| `languages` | | `uk`, `ru`, `en` | languages offered in the UI |
 | `query_templates` | per language | `"{kw} guide"`, `"how to {kw}"`, … | rule-based query variants; `{kw}` = keyword. Question templates are skipped when the keyword already is a question. |
 | `fetch` | `concurrency` | 8 | parallel downloads overall |
 | | `per_domain_delay_seconds` | 1.5 | politeness gap per site (robots.txt `Crawl-delay` is honoured if larger) |
@@ -107,12 +123,14 @@ Cyrillic titles are transliterated with the official Ukrainian system (`Як з�
 | | `user_agent` | `ContentFetch/0.1 (…)` | |
 | `extract` | `skip_listing_pages` | true | homepages, tag/category pages, link lists |
 | | `near_duplicate_distance` | 10 | SimHash distance; higher catches looser copies |
+| | `keep_translations` | false | keep both the uk and ru version of the same article |
 | `rank` | `use_embeddings`, `embedding_model` | true, `paraphrase-multilingual-MiniLM-L12-v2` | |
 | | `weights` | bm25 25, semantic 30, title_headings 15, freshness 10, depth 12, metadata 8 | relative weights |
 | | `trusted_domains` | `{}` | `{domain: bonus points}` added to the score |
 | | `blocked_domains` | `[]` | excluded from every search |
+| | `ukrainian_site_bonus` | 5 | points for Ukrainian sites |
 | `save` | `on_conflict` | `suffix` | `suffix` or `skip`; never overwrite |
-| | `transliterate_filenames`, `max_filename_length` | true, 80 | |
+| | `transliterate_filenames`, `max_filename_length` | false (keep Cyrillic), 80 | |
 | | `download_images` | false | store images next to the article and link them locally |
 | `logging` | `level`, `file`, `max_bytes`, `backups` | INFO, `~/ContentFetch/logs/contentfetch.log`, 5 MB, 5 | JSON lines, rotated |
 | `database` | `path` | `~/ContentFetch/contentfetch.db` | SQLite |

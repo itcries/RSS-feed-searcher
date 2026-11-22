@@ -34,9 +34,10 @@ def parse_batch_file(filename: str, data: bytes) -> tuple[list[BatchItem], list[
     """Parse a TXT or CSV keyword list. Returns (items, line errors).
 
     TXT: one search per line, ``primary keyword | secondary 1, secondary 2``; ``#`` comments.
-    CSV: header with ``primary`` (required) and optional ``secondary``, ``language``,
-    ``region``, ``max_articles``, ``date_filter``, ``min_words``, ``include_domains``,
-    ``blocked_domains``.
+    CSV: header with ``primary`` (required) and optional ``secondary``, ``languages``
+    (e.g. ``uk ru``), ``keyword_ru`` / ``keyword_uk`` / … (the keyword in that language),
+    ``ukrainian_only``, ``region``, ``max_articles``, ``date_filter``, ``min_words``,
+    ``include_domains``, ``blocked_domains``.
     """
     text = data.decode("utf-8-sig", errors="replace")
     items: list[BatchItem] = []
@@ -59,8 +60,27 @@ def parse_batch_file(filename: str, data: bytes) -> tuple[list[BatchItem], list[
                 continue
             ov: dict[str, Any] = {}
             try:
-                if row.get("language"):
+                if row.get("languages"):
+                    langs = [x.lower() for x in _split_list(row["languages"].replace(" ", ","))]
+                    ov["languages"], ov["language"] = langs, langs[0]
+                elif row.get("language"):
                     ov["language"] = row["language"].lower()
+                    ov["languages"] = [ov["language"]]
+                variants = {
+                    k.removeprefix("keyword_"): v
+                    for k, v in row.items()
+                    if k.startswith("keyword_") and v
+                }
+                if variants:
+                    ov["keyword_variants"] = variants
+                if row.get("ukrainian_only"):
+                    ov["ukrainian_only"] = row["ukrainian_only"].lower() in (
+                        "1",
+                        "yes",
+                        "true",
+                        "так",
+                        "да",
+                    )
                 if row.get("region"):
                     ov["region"] = row["region"].upper()
                 if row.get("max_articles"):

@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
 
 from contentfetch.core.search import SearchAdapter, SearchError, SearchParams, SearchResult
-from contentfetch.core.urls import clean_url, domain_matches, normalize_url
+from contentfetch.core.urls import clean_url, domain_matches, domain_of, normalize_url
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,26 @@ _PDF_EXT = re.compile(r"\.pdf$", re.I)
 QUESTION_WORDS = {
     "how", "what", "why", "when", "where", "which", "who", "is", "are", "can", "does", "do",
     "як", "що", "чому", "коли", "де", "який", "яка", "які", "яке", "хто", "чи", "навіщо", "скільки",
+    "как", "что", "почему", "зачем", "когда", "где", "какой", "какая", "какие", "какое", "кто",
+    "ли", "сколько",
 }  # fmt: skip
+
+
+def is_ukrainian_site(url: str, ukrainian_domains: list[str]) -> bool:
+    """A .ua domain (incl. com.ua, org.ua, …) or one of the listed Ukrainian sites."""
+    host = domain_of(url)
+    return host == "ua" or host.endswith(".ua") or domain_matches(url, ukrainian_domains)
+
+
+def language_section(url: str, sections: dict[str, list[str]]) -> str | None:
+    """Language of a site section from the URL path (``site.ua/ru/...`` → ``ru``)."""
+    first = urlsplit(url).path.strip("/").split("/", 1)[0].lower()
+    if not first:
+        return None
+    for lang, markers in sections.items():
+        if first in markers:
+            return lang
+    return None
 
 
 def generate_queries(
@@ -69,6 +89,45 @@ def generate_queries(
     return unique[:max_queries]
 
 
+def plan_queries(
+    primary: str,
+    secondary: list[str],
+    languages: list[str],
+    variants: dict[str, str],
+    templates: dict[str, list[str]],
+    include_domains: list[str] | None,
+    max_queries: int,
+) -> list[tuple[str, str]]:
+    """(query, language) pairs for every accepted language, interleaved.
+
+    The first language uses the primary keyword (+ secondaries). Other languages use
+    their keyword variant with that language's templates; without a variant only the bare
+    keyword is sent in that language (mixing "как" with a Ukrainian keyword helps no one).
+    """
+    per_lang: list[list[tuple[str, str]]] = []
+    for i, lang in enumerate(languages):
+        variant = (variants.get(lang) or "").strip()
+        if i == 0:
+            qs = generate_queries(
+                primary, secondary, templates.get(lang, ["{kw}"]), include_domains, max_queries
+            )
+        elif variant:
+            qs = generate_queries(
+                variant, [], templates.get(lang, ["{kw}"]), include_domains, max_queries
+            )
+        else:
+            qs = generate_queries(primary, [], ["{kw}"], include_domains, 1)
+        per_lang.append([(q, lang) for q in qs])
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for i in range(max((len(x) for x in per_lang), default=0)):
+        for pairs in per_lang:
+            if i < len(pairs) and pairs[i] not in seen:
+                seen.add(pairs[i])
+                out.append(pairs[i])
+    return out
+
+
 @dataclass
 class DiscoveryOutcome:
     queries: list[str]
@@ -85,6 +144,12 @@ def filter_reason(
     blocked_domains: list[str],
     enable_pdf: bool,
     non_article_domains: list[str] | None = None,
+    *,
+    blocked_tlds: list[str] | None = None,
+    ukrainian_only: bool = False,
+    ukrainian_domains: list[str] | None = None,
+    accepted_languages: list[str] | None = None,
+    language_sections: dict[str, list[str]] | None = None,
 ) -> str | None:
     """Why a search result should not be fetched, or ``None`` if it's fine."""
     parts = urlsplit(url)
@@ -92,10 +157,23 @@ def filter_reason(
         return f"unsupported URL scheme ({parts.scheme or 'none'})"
     if blocked_domains and domain_matches(url, blocked_domains):
         return "blocked domain"
+    tld = domain_of(url).rsplit(".", 1)[-1]
+    if blocked_tlds and tld in blocked_tlds:
+        return f"blocked top-level domain (.{tld})"
     if non_article_domains and domain_matches(url, non_article_domains):
         return "video/social media page, not an article"
     if include_domains and not domain_matches(url, include_domains):
         return "outside include-only domains"
+    if (
+        ukrainian_only
+        and not include_domains
+        and not is_ukrainian_site(url, ukrainian_domains or [])
+    ):
+        return "not a Ukrainian site (.ua or Ukrainian sites list)"
+    if accepted_languages and language_sections:
+        section = language_section(url, language_sections)
+        if section and section not in accepted_languages:
+            return f"{section} language section of the site (not a selected language)"
     m = _NON_HTML_EXT.search(parts.path)
     if m:
         return f"non-HTML file ({m.group(0).lower()})"
@@ -107,7 +185,7 @@ def filter_reason(
 async def discover(
     adapter: SearchAdapter,
     client: httpx.AsyncClient,
-    queries: list[str],
+    queries: Sequence[str | tuple[str, str]],
     *,
     language: str,
     region: str,
@@ -119,21 +197,32 @@ async def discover(
     blocked_domains: list[str],
     enable_pdf: bool = False,
     non_article_domains: list[str] | None = None,
+    blocked_tlds: list[str] | None = None,
+    ukrainian_only: bool = False,
+    ukrainian_domains: list[str] | None = None,
+    accepted_languages: list[str] | None = None,
+    language_sections: dict[str, list[str]] | None = None,
 ) -> DiscoveryOutcome:
     """Run every query over ``max_pages`` result pages and return deduped candidates.
+
+    A query can be ``(text, language)`` to send it in another language than ``language``,
+    so one search can query Ukrainian and Russian results.
 
     Results are interleaved by position (all #1 results first, then #2, ...) so the
     ``limit`` keeps the best results of every query. A query that fails is recorded in
     ``errors`` and the others continue; if *all* queries fail, ``SearchError`` is raised.
     """
-    outcome = DiscoveryOutcome(queries=queries)
+    plan = [(q, language) if isinstance(q, str) else q for q in queries]
+    outcome = DiscoveryOutcome(
+        queries=[q if lang == language else f"{q} [{lang}]" for q, lang in plan]
+    )
     raw: list[tuple[int, int, SearchResult]] = []
     ok_queries = 0
     pages = max_pages if adapter.supports_paging else 1
-    for qi, q in enumerate(queries):
+    for qi, (q, q_lang) in enumerate(plan):
         q_ok = False
         for page in range(1, pages + 1):
-            params = SearchParams(q, language, region, date_filter, page, results_per_query)
+            params = SearchParams(q, q_lang, region, date_filter, page, results_per_query)
             try:
                 results = await adapter.search(client, params)
             except SearchError as e:
@@ -145,7 +234,7 @@ async def discover(
             if len(results) < results_per_query // 2:
                 break  # no more pages worth asking for
         ok_queries += q_ok
-    if queries and ok_queries == 0:
+    if plan and ok_queries == 0:
         raise SearchError("; ".join(outcome.errors[:3]) or "all queries failed")
 
     outcome.raw_count = len(raw)
@@ -159,7 +248,16 @@ async def discover(
         seen.add(key)
         cleaned = SearchResult(clean_url(r.url), r.title, r.snippet, r.query, r.position, r.engine)
         reason = filter_reason(
-            cleaned.url, include_domains, blocked_domains, enable_pdf, non_article_domains
+            cleaned.url,
+            include_domains,
+            blocked_domains,
+            enable_pdf,
+            non_article_domains,
+            blocked_tlds=blocked_tlds,
+            ukrainian_only=ukrainian_only,
+            ukrainian_domains=ukrainian_domains,
+            accepted_languages=accepted_languages,
+            language_sections=language_sections,
         )
         if reason:
             outcome.skipped.append((cleaned, reason))

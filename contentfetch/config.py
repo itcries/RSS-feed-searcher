@@ -37,7 +37,7 @@ class SearchConfig(BaseModel):
     provider: Literal["searxng", "brave", "tavily", "serpapi"] = "searxng"
     searxng_url: str = "http://localhost:8888"
     results_per_query: int = Field(20, ge=1, le=100)
-    max_pages_per_query: int = Field(2, ge=1, le=10)
+    max_pages_per_query: int = Field(3, ge=1, le=10)
     max_queries: int = Field(8, ge=1, le=30)
     candidate_multiplier: int = Field(4, ge=1, le=20)
     non_article_domains: list[str] = Field(
@@ -46,11 +46,32 @@ class SearchConfig(BaseModel):
             "x.com", "twitter.com", "pinterest.com", "vimeo.com", "t.me",
         ]
     )  # fmt: skip
+    # Ukrainian sites outside the .ua zone (used by "Ukrainian sites only" and the .ua bonus).
+    ukrainian_domains: list[str] = Field(
+        default_factory=lambda: [
+            "uk.wikipedia.org", "liga.net", "censor.net", "obozrevatel.com", "unian.net",
+            "suspilne.media", "kyivindependent.com", "zn.ua", "lb.ua", "nv.ua",
+            "pravda.com.ua", "epravda.com.ua", "dou.ua", "ain.ua", "itc.ua", "dev.ua",
+            "babel.ua", "hromadske.ua", "texty.org.ua", "rbc.ua", "tsn.ua", "24tv.ua",
+        ]
+    )  # fmt: skip
+    # Never fetch these top-level domains.
+    blocked_tlds: list[str] = Field(default_factory=lambda: ["ru", "su"])
+    # URL path segments that mark a site's language section (e.g. site.ua/ru/...).
+    language_sections: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "ru": ["ru", "rus"],
+            "uk": ["ua", "uk", "ukr"],
+            "en": ["en", "eng"],
+        }
+    )
 
 
 class DefaultsConfig(BaseModel):
-    language: str = "en"
-    region: str = ""
+    language: str = "uk"  # primary language: its version wins when a site has uk + ru copies
+    languages: list[str] = Field(default_factory=lambda: ["uk", "ru"])  # accepted article languages
+    region: str = "UA"
+    ukrainian_sites_only: bool = True
     max_articles: int = Field(20, ge=1, le=500)
     date_filter: DateFilter = "any"
     min_words: int = Field(300, ge=0)
@@ -76,6 +97,9 @@ class FetchConfig(BaseModel):
 class ExtractConfig(BaseModel):
     skip_listing_pages: bool = True
     near_duplicate_distance: int = Field(10, ge=0, le=64)
+    # A site's uk and ru versions of the same article (linked by hreflang): keep only the
+    # primary-language one unless this is on.
+    keep_translations: bool = False
 
 
 class RankWeights(BaseModel):
@@ -93,11 +117,12 @@ class RankConfig(BaseModel):
     weights: RankWeights = Field(default_factory=RankWeights)
     trusted_domains: dict[str, float] = Field(default_factory=dict)
     blocked_domains: list[str] = Field(default_factory=list)
+    ukrainian_site_bonus: float = Field(5, ge=0, le=50)  # points for .ua / known Ukrainian sites
 
 
 class SaveConfig(BaseModel):
     on_conflict: Literal["suffix", "skip"] = "suffix"
-    transliterate_filenames: bool = True
+    transliterate_filenames: bool = False
     max_filename_length: int = Field(80, ge=20, le=200)
     download_images: bool = False
 
@@ -118,7 +143,9 @@ class AppConfig(BaseModel):
 
     search: SearchConfig = Field(default_factory=SearchConfig)
     defaults: DefaultsConfig = Field(default_factory=DefaultsConfig)
-    languages: dict[str, str] = Field(default_factory=lambda: {"en": "English", "uk": "Українська"})
+    languages: dict[str, str] = Field(
+        default_factory=lambda: {"uk": "Українська", "ru": "Русский", "en": "English"}
+    )
     fetch: FetchConfig = Field(default_factory=FetchConfig)
     extract: ExtractConfig = Field(default_factory=ExtractConfig)
     rank: RankConfig = Field(default_factory=RankConfig)

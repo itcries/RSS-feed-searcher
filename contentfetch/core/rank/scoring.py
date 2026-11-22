@@ -8,6 +8,7 @@ from datetime import date
 from rank_bm25 import BM25Okapi
 
 from contentfetch.config import RankConfig
+from contentfetch.core.discovery import is_ukrainian_site
 from contentfetch.core.rank import embeddings
 from contentfetch.core.rank.text import query_terms, tokenize
 from contentfetch.core.urls import domain_matches
@@ -88,24 +89,47 @@ def semantic_available(cfg: RankConfig) -> bool:
 
 
 def score_documents(
-    docs: list[Doc], keywords: list[str], cfg: RankConfig, today: date | None = None
+    docs: list[Doc],
+    keywords: list[str],
+    cfg: RankConfig,
+    today: date | None = None,
+    keyword_groups: list[list[str]] | None = None,
+    ukrainian_domains: list[str] | None = None,
 ) -> list[Scored]:
-    """Score every doc 0-100. Missing embeddings → semantic weight dropped, rest renormalized."""
+    """Score every doc 0-100. Missing embeddings → semantic weight dropped, rest renormalized.
+
+    ``keyword_groups``: the same keywords written in different languages (e.g. the
+    Ukrainian keyword + secondaries, and its Russian variant). Title coverage and semantic
+    similarity use the best-matching group, so a Russian article isn't penalised for not
+    containing the Ukrainian words. ``ukrainian_domains`` enables the Ukrainian-site bonus.
+    """
+    groups = [g for g in (keyword_groups or [keywords]) if g]
     if not docs:
         return []
     today = today or date.today()
-    terms = query_terms(keywords)
     toks = [tokenize(f"{d.title} {d.text}") for d in docs]
 
-    bm25_raw = BM25Okapi(toks).get_scores(terms).tolist() if terms else [0.0] * len(docs)
-    top = max(bm25_raw) if bm25_raw else 0.0
-    bm25 = [max(0.0, s) / top if top > 0 else 0.0 for s in bm25_raw]
+    # BM25 per keyword group (language), each normalised to its best doc, then the best group
+    # per doc. A single mixed query would favour the minority language: its words are rarer
+    # in the corpus, so they get a higher IDF.
+    index = BM25Okapi(toks)
+    bm25 = [0.0] * len(docs)
+    for g in groups:
+        g_terms = query_terms(g)
+        if not g_terms:
+            continue
+        raw = index.get_scores(g_terms).tolist()
+        top = max(raw) if raw else 0.0
+        if top > 0:
+            bm25 = [max(b, max(0.0, r) / top) for b, r in zip(bm25, raw, strict=True)]
 
     semantic: list[float] | None = None
     if semantic_available(cfg):
         model = embeddings.get_model(cfg.embedding_model)
         if model is not None:
-            cos = embeddings.cosine_scores(model, " ".join(keywords), [_chunks(d) for d in docs])
+            chunks = [_chunks(d) for d in docs]
+            per_group = [embeddings.cosine_scores(model, " ".join(g), chunks) for g in groups]
+            cos = [max(vals) for vals in zip(*per_group, strict=True)]
             # MiniLM cosine: ~0.1 unrelated, ~0.7 strongly related.
             semantic = [min(1.0, max(0.0, (c - 0.1) / 0.6)) for c in cos]
 
@@ -123,8 +147,11 @@ def score_documents(
     out: list[Scored] = []
     for i, d in enumerate(docs):
         token_set = set(toks[i])
-        title_cov = coverage(terms, set(tokenize(d.title)))
-        head_cov = coverage(terms, set(tokenize(" ".join(d.headings))))
+        title_toks = set(tokenize(d.title))
+        head_toks = set(tokenize(" ".join(d.headings)))
+        group_terms = [query_terms(g) for g in groups]
+        title_cov = max(coverage(gt, title_toks) for gt in group_terms)
+        head_cov = max(coverage(gt, head_toks) for gt in group_terms)
         parts = {
             "bm25": bm25[i],
             "semantic": semantic[i] if semantic is not None else 0.0,
@@ -152,6 +179,11 @@ def score_documents(
             0.0,
         )
         parts["trusted_bonus"] = bonus
+        if ukrainian_domains is not None and is_ukrainian_site(
+            f"https://{d.domain}/", ukrainian_domains
+        ):
+            parts["ukrainian_bonus"] = cfg.ukrainian_site_bonus
+            bonus += cfg.ukrainian_site_bonus
         score = round(min(100.0, max(0.0, base + bonus)), 1)
         out.append(
             Scored(

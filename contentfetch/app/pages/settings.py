@@ -76,6 +76,15 @@ with tabs[0]:
         "Never treat as articles (video/social sites)", "\n".join(cfg.search.non_article_domains)
     )
     cfg.search.non_article_domains = parse_domain_list(na)
+    ua = st.text_area(
+        "Ukrainian sites outside .ua (count as Ukrainian for the filter and the bonus)",
+        "\n".join(cfg.search.ukrainian_domains), height=150,
+    )  # fmt: skip
+    cfg.search.ukrainian_domains = parse_domain_list(ua)
+    tlds = st.text_input(
+        "Blocked top-level domains (space-separated)", " ".join(cfg.search.blocked_tlds)
+    )
+    cfg.search.blocked_tlds = [t.strip(". ").lower() for t in tlds.split() if t.strip(". ")]
 
 # --------------------------------------------------------------------------- api keys
 with tabs[1]:
@@ -108,10 +117,13 @@ with tabs[2]:
     d = cfg.defaults
     c1, c2, c3 = st.columns(3)
     langs = list(cfg.languages)
-    d.language = c1.selectbox(
-        "Default language", langs, index=langs.index(d.language) if d.language in langs else 0
-    )
+    d.languages = c1.multiselect(
+        "Default article languages (first = preferred)", langs,
+        default=[x for x in d.languages if x in langs] or langs[:1],
+    ) or langs[:1]  # fmt: skip
+    d.language = d.languages[0]
     d.region = c2.text_input("Default region", d.region, max_chars=2).upper()
+    d.ukrainian_sites_only = st.checkbox("Ukrainian sites only by default", d.ukrainian_sites_only)
     d.date_filter = c3.selectbox("Default date filter", ["any", "year", "month", "week"],
                                  index=["any", "year", "month", "week"].index(d.date_filter))  # fmt: skip
     c1, c2 = st.columns(2)
@@ -132,7 +144,7 @@ with tabs[2]:
         "Max file name length", 20, 200, cfg.save.max_filename_length
     )
     cfg.save.transliterate_filenames = st.checkbox(
-        "Transliterate Cyrillic file names to Latin (як-зробити → yak-zrobyty)",
+        "Transliterate Cyrillic file names to Latin (як-зробити → yak-zrobyty); off keeps Cyrillic",
         cfg.save.transliterate_filenames,
     )
     cfg.save.download_images = st.checkbox(
@@ -160,6 +172,11 @@ with tabs[3]:
     )
     cfg.extract.skip_listing_pages = st.checkbox(
         "Skip listing/category pages", cfg.extract.skip_listing_pages
+    )
+    cfg.extract.keep_translations = st.checkbox(
+        "Keep both language versions when a site has the same article in Ukrainian and Russian",
+        cfg.extract.keep_translations,
+        help="Off: only the version in the preferred (first) language is kept.",
     )
     cfg.extract.near_duplicate_distance = st.slider(
         "Near-duplicate sensitivity (SimHash distance; higher catches looser copies)", 0, 20,
@@ -227,6 +244,9 @@ with tabs[4]:
         "Always blocked domains (one per line)", "\n".join(r.blocked_domains)
     )
     r.blocked_domains = parse_domain_list(blocked_txt)
+    r.ukrainian_site_bonus = st.number_input(
+        "Bonus points for Ukrainian sites (.ua + list)", 0.0, 50.0, float(r.ukrainian_site_bonus)
+    )
 
 # --------------------------------------------------------------------------- languages
 with tabs[5]:

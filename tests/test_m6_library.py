@@ -94,12 +94,12 @@ def test_reexport_and_zip(engine, cfg: AppConfig) -> None:
     sid = _seed(engine, cfg)
     folder = save_articles(engine, sid, cfg, formats=["html", "md"], reexport=True)
     names = sorted(p.name for p in (folder / "articles").iterdir())
-    assert "001_yak-zavaryty-kavu.html" in names
-    assert "001_yak-zavaryty-kavu-2.md" in names  # existing .md was not overwritten
+    assert "001_як-заварити-каву.html" in names
+    assert "001_як-заварити-каву-2.md" in names  # existing .md was not overwritten
     data = zip_folder(folder)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         members = zf.namelist()
     assert f"{folder.name}/index.csv" in members
-    assert f"{folder.name}/articles/001_yak-zavaryty-kavu.md" in members
+    assert f"{folder.name}/articles/001_як-заварити-каву.md" in members
     assert all(m.startswith(folder.name + "/") for m in members)
     assert Path(folder).exists()

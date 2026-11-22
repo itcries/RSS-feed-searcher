@@ -124,6 +124,26 @@ PAYWALL_LD = '{"@context":"https://schema.org","@type":"NewsArticle","isAccessib
 SHORT_BODY = "<h1>Quick tip: rinse your filter</h1><p>Rinse paper filters with hot water before brewing to remove papery taste and preheat the brewer. It takes ten seconds and makes a noticeable difference to the flavour of the final cup.</p>"
 
 
+RU_PAIR_PARAS = [
+    "Кофе — один из самых популярных напитков в Украине. Всё больше людей покупают свежеобжаренные зёрна и готовят кофе дома, а не только в кофейнях.",
+    "Чтобы приготовить вкусный кофе, начните с качественных зёрен. Обратите внимание на дату обжарки: лучший вкус кофе имеет в течение нескольких недель после неё. Храните зёрна в плотно закрытой банке вдали от света, тепла и влаги.",
+    "Помол нужно подбирать под способ заваривания. Для эспрессо нужен мелкий помол, для фильтр-кофе — средний, а для френч-пресса и холодного заваривания — крупный. Если кофе горчит, попробуйте сделать помол немного крупнее.",
+    "Вода составляет более девяноста процентов чашки, поэтому её качество очень важно. Лучше всего использовать фильтрованную воду с умеренной минерализацией. Оптимальная температура для заваривания — от девяноста до девяноста шести градусов.",
+    "Пропорция кофе и воды определяет крепость напитка. Для фильтр-кофе обычно берут шестьдесят граммов кофе на литр воды. Записывайте, что именно вы меняете, и меняйте только один параметр за раз.",
+    "Не бойтесь экспериментировать с разными сортами и странами происхождения. Кофе из Эфиопии часто имеет ягодные и цветочные ноты, а кофе из Бразилии — ореховые и шоколадные. Так вы найдёте свой любимый вкус.",
+]
+
+
+def hreflang(uk: str, ru: str) -> str:
+    return (f'<link rel="alternate" hreflang="uk" href="{uk}">'
+            f'<link rel="alternate" hreflang="ru" href="{ru}">'
+            f'<link rel="alternate" hreflang="x-default" href="{uk}">')  # fmt: skip
+
+
+UK_URL = "https://kava-site.com.ua/statti/yak-pryhotuvaty-kavu"
+RU_URL = "https://kava-site.com.ua/ru/statti/yak-pryhotuvaty-kavu"
+
+
 def main() -> None:
     files = {
         "article_en.html": page(
@@ -157,6 +177,31 @@ def main() -> None:
         "challenge.html": CHALLENGE,
         "paywall.html": page("The Economics of Specialty Coffee", PAYWALL_BODY, jsonld=PAYWALL_LD),
         "short.html": page("Quick tip: rinse your filter", SHORT_BODY),
+        # Same article on a Ukrainian site in uk and ru, linked with hreflang.
+        "pair_uk.html": page(
+            "Як приготувати смачну каву вдома: поради для початківців",
+            UK_BODY,
+            lang="uk",
+            canonical=UK_URL,
+            jsonld=UK_JSONLD,
+            head_extra=hreflang(UK_URL, RU_URL),
+        ),
+        "pair_ru.html": page(
+            "Как приготовить вкусный кофе дома: советы для начинающих",
+            "<h1>Как приготовить вкусный кофе дома: советы для начинающих</h1>"
+            + "".join(f"<p>{p}</p>" for p in RU_PAIR_PARAS),
+            lang="ru",
+            canonical=RU_URL,
+            head_extra=hreflang(UK_URL, RU_URL),
+        ),
+        # No machine-readable date: only "Опубліковано: 5 березня 2026 р." in the byline.
+        "textdate_uk.html": page(
+            "Як обрати кавомолку",
+            "<h1>Як обрати кавомолку</h1>"
+            '<div class="post-meta"><span class="post-date">Опубліковано: 5 березня 2026 р.</span></div>'
+            + "".join(f"<p>{p}</p>" for p in UK_PARAS),
+            lang="uk",
+        ),
     }
     for name, content in files.items():
         (HERE / name).write_text(content, encoding="utf-8")
