@@ -248,3 +248,45 @@ async def test_fetch_stage_pause_leaves_work_for_resume(
         await fetch_stage(engine, search.id, cfg, should_stop=lambda: True)
     with Session(engine) as s:
         assert s.exec(select(Candidate)).one().status == CandidateStatus.NEW
+
+
+def test_clean_title_strips_site_suffix() -> None:
+    from contentfetch.core.extract.extractor import clean_title
+
+    assert (
+        clean_title(
+            "The Ultimate Sourdough Starter Guide | The Perfect Loaf",
+            "The Perfect Loaf",
+            "theperfectloaf.com",
+        )
+        == "The Ultimate Sourdough Starter Guide"
+    )
+    assert (
+        clean_title(
+            "How to Make a Starter (and Keep It Alive) — Hauste | Everything Entertaining for the Modern Host",
+            "Hauste | Everything Entertaining for the Modern Host",
+            "hauste.co",
+        )
+        == "How to Make a Starter (and Keep It Alive)"
+    )
+    assert clean_title("Як заварити каву - Gemini", None, "gemini.ua") == "Як заварити каву"
+    assert (
+        clean_title("Cold brew - a guide - part 2", "Other", "x.test")
+        == "Cold brew - a guide - part 2"
+    )
+    assert clean_title("Coffee | X", "X", "x.com") == "Coffee | X"  # too short to strip
+
+
+@respx.mock
+async def test_robots_exact_agent_matching() -> None:
+    respx.get("https://w.test/robots.txt").mock(
+        return_value=httpx.Response(
+            200, text="User-agent: Fetch\nDisallow: /\n\nUser-agent: *\nDisallow: /w/\n"
+        )
+    )
+    respx.get("https://w.test/wiki/A").mock(return_value=httpx.Response(200, html="<p>a</p>"))
+    async with Fetcher(FAST) as f:
+        assert (await f.fetch("https://w.test/wiki/A")).ok
+        assert (
+            await f.fetch("https://w.test/w/index.php")
+        ).skip_reason == "disallowed by robots.txt"

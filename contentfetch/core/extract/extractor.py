@@ -96,6 +96,38 @@ def parse_links(markdown: str, page_url: str) -> list[dict[str, str]]:
     return out
 
 
+_TITLE_SEPS = (" | ", " — ", " – ", " - ", " :: ", " · ", " » ")
+
+
+def clean_title(title: str, site_name: str | None, domain: str) -> str:
+    """Strip a trailing " | Site Name" style suffix that repeats the site's name."""
+    t = " ".join((title or "").split())
+    names = {n.casefold() for n in (site_name, domain, domain.split(".")[0]) if n}
+    if site_name:
+        names.add(site_name.split(" | ")[0].casefold())
+    for _ in range(2):
+        for sep in _TITLE_SEPS:
+            if sep not in t:
+                continue
+            for name in sorted(names, key=len, reverse=True):
+                if t.casefold().endswith(sep + name) and len(t) > len(name) + len(sep) + 8:
+                    t = t[: -len(sep + name)].strip()
+                    break
+            head, _, tail = t.rpartition(sep)
+            tail_cf = tail.casefold().replace(" ", "")
+            if (
+                head
+                and len(head) > 8
+                and any(
+                    n.replace(" ", "") in tail_cf or tail_cf in n.replace(" ", "")
+                    for n in names
+                    if len(n) > 3
+                )
+            ):
+                t = head.strip()
+    return t
+
+
 def find_canonical(html: str) -> str | None:
     m = _CANONICAL_RE.search(html[:200_000])
     if not m:
@@ -209,6 +241,8 @@ def extract_article(html: str, url: str) -> Extracted | None:
     if detected and (conf >= 0.6 or not lang):
         lang = detected
 
+    site_name = getattr(meta, "sitename", None) or None
+    title = clean_title(title, site_name, domain_of(url))
     return Extracted(
         title=title,
         text=text.strip(),
@@ -217,7 +251,7 @@ def extract_article(html: str, url: str) -> Extracted | None:
         author=(getattr(meta, "author", None) or None),
         published=published,
         updated=updated,
-        site_name=(getattr(meta, "sitename", None) or None),
+        site_name=site_name,
         language=lang,
         canonical_url=find_canonical(html),
         image_url=(getattr(meta, "image", None) or None),

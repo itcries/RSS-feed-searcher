@@ -469,3 +469,75 @@ async def fetch_stage(
         raise StopRequested()
     near_duplicate_pass(engine, search_id, cfg.extract.near_duplicate_distance)
     recount(engine, search_id)
+
+
+# --------------------------------------------------------------------------- 3. rank
+
+
+def rank_stage(engine: Engine, search_id: int, cfg: AppConfig) -> None:
+    """Score all non-duplicate articles; pre-select the top ``max_articles``."""
+    from contentfetch.core.rank.scoring import Doc, score_documents
+
+    search = get_search(engine, search_id)
+    set_status(engine, search_id, SearchStatus.RANKING)
+    keywords = [search.primary_keyword, *search.secondary_keywords]
+    with Session(engine) as s:
+        arts = s.exec(
+            select(Article).where(
+                Article.search_id == search_id, col(Article.duplicate_of).is_(None)
+            )
+        ).all()
+        docs = [
+            Doc(
+                id=a.id,
+                title=a.title,
+                text=a.text,
+                headings=[str(h.get("text", "")) for h in a.headings],
+                word_count=a.word_count,
+                published=a.published,
+                updated=a.updated,
+                author=a.author,
+                site_name=a.site_name,
+                domain=a.domain,
+            )
+            for a in arts
+            if a.id is not None
+        ]
+        scored = sorted(score_documents(docs, keywords, cfg.rank), key=lambda x: -x.score)
+        by_id = {a.id: a for a in arts}
+        for pos, sc in enumerate(scored, start=1):
+            a = by_id[sc.id]
+            a.score = sc.score
+            a.score_parts = sc.parts
+            a.keywords_matched = sc.keywords_matched
+            a.rank = pos
+            if not a.saved:
+                a.selected = pos <= search.max_articles
+            s.add(a)
+        row = s.get(Search, search_id)
+        assert row is not None
+        row.stats = {
+            **(row.stats or {}),
+            "semantic_ranking": bool(scored)
+            and any(sc.parts.get("semantic", 0) > 0 for sc in scored),
+        }
+        s.add(row)
+        s.commit()
+    set_status(engine, search_id, SearchStatus.READY)
+
+
+# --------------------------------------------------------------------------- 4. save
+
+
+def save_stage(
+    engine: Engine,
+    search_id: int,
+    cfg: AppConfig,
+    article_ids: list[int] | None = None,
+) -> None:
+    """Write the selected (or given) articles to files and mark the search done."""
+    from contentfetch.core.save.saver import save_articles
+
+    set_status(engine, search_id, SearchStatus.SAVING)
+    save_articles(engine, search_id, cfg, article_ids)
+    set_status(engine, search_id, SearchStatus.DONE)

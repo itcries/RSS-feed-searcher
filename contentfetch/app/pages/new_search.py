@@ -1,6 +1,133 @@
-"""Placeholder page (implemented in a later milestone)."""
+"""New Search: inputs, Start, live progress."""
+
+from __future__ import annotations
 
 import streamlit as st
+from sqlmodel import Session, col, select
 
-st.title("new_search")
-st.info("Coming in a later milestone.")
+from contentfetch.app.state import engine
+from contentfetch.app.ui import progress_panel, search_label, searxng_warning, wait_briefly
+from contentfetch.config import ALL_FORMATS, FORMAT_LABELS, get_config, get_secrets
+from contentfetch.core.jobs.queue import enqueue
+from contentfetch.core.pipeline import create_search
+from contentfetch.core.search import available_providers
+from contentfetch.core.urls import parse_domain_list
+from contentfetch.db.models import Search
+
+cfg = get_config()
+d = cfg.defaults
+DATE_LABELS: dict[str, str] = {
+    "any": "Any time",
+    "year": "Past year",
+    "month": "Past month",
+    "week": "Past week",
+}
+
+st.title("🔎 New Search")
+st.caption(
+    "Find articles for your keywords, extract the clean text, rank them and save them as files."
+)
+searxng_warning()
+
+with st.form("new_search", border=True):
+    primary = st.text_input(
+        "Primary keyword *", placeholder="e.g. cold brew coffee / як заварити каву"
+    )
+    secondary = st.text_input(
+        "Secondary keywords (optional, comma-separated)", placeholder="e.g. ratio, grind size"
+    )
+    c1, c2, c3 = st.columns(3)
+    langs = list(cfg.languages)
+    language = c1.selectbox(
+        "Language",
+        langs,
+        index=langs.index(d.language) if d.language in langs else 0,
+        format_func=lambda k: f"{cfg.languages[k]} ({k})",
+    )
+    region = c2.text_input(
+        "Region (country code, optional)", value=d.region, max_chars=2, placeholder="US, UA…"
+    )
+    date_filter = c3.selectbox(
+        "Published",
+        list(DATE_LABELS),
+        index=list(DATE_LABELS).index(d.date_filter),
+        format_func=lambda k: DATE_LABELS[k],
+    )
+    c4, c5, c6 = st.columns(3)
+    max_articles = c4.number_input("Articles to save", 1, 500, d.max_articles)
+    min_words = c5.number_input("Minimum article length (words)", 0, 20_000, d.min_words, step=50)
+    providers = available_providers(get_secrets())
+    provider = c6.selectbox(
+        "Search provider",
+        providers,
+        index=providers.index(cfg.search.provider) if cfg.search.provider in providers else 0,
+        help="API providers appear here once their key is set in Settings.",
+    )
+    with st.expander("Domain filters (optional)"):
+        dc1, dc2 = st.columns(2)
+        include = dc1.text_area(
+            "Only these domains", placeholder="example.com\nblog.example.org", height=100
+        )
+        blocked = dc2.text_area("Never these domains", placeholder="pinterest.com", height=100)
+    formats = st.multiselect(
+        "Save as",
+        list(ALL_FORMATS),
+        default=list(d.formats),
+        format_func=lambda f: FORMAT_LABELS[f],
+    )
+    output_dir = st.text_input("Output folder", value=d.output_dir)
+    auto_save = st.checkbox(
+        "Auto-save the top results (skip manual review)",
+        value=d.auto_save,
+        help="Off: you review and pick articles on the Results page before anything is saved.",
+    )
+    submitted = st.form_submit_button("Start", type="primary", use_container_width=True)
+
+if submitted:
+    errors = []
+    if not primary.strip():
+        errors.append("Enter a primary keyword.")
+    if not formats:
+        errors.append("Pick at least one output format.")
+    if region and not region.isalpha():
+        errors.append("Region must be a 2-letter country code, e.g. US or UA.")
+    for e in errors:
+        st.error(e)
+    if not errors:
+        search = create_search(
+            engine(),
+            primary_keyword=" ".join(primary.split()),
+            secondary_keywords=[s.strip() for s in secondary.split(",") if s.strip()],
+            language=language,
+            region=region.upper().strip(),
+            max_articles=int(max_articles),
+            date_filter=date_filter,
+            min_words=int(min_words),
+            include_domains=parse_domain_list(include),
+            blocked_domains=parse_domain_list(blocked),
+            formats=formats,
+            output_dir=output_dir.strip() or d.output_dir,
+            auto_save=auto_save,
+            provider=provider,
+        )
+        assert search.id is not None
+        enqueue(engine(), search.id)
+        st.session_state["current_search_id"] = search.id
+        st.toast(f"Started search #{search.id}")
+        wait_briefly()
+
+current = st.session_state.get("current_search_id")
+if current:
+    st.subheader("Progress")
+    progress_panel(int(current))
+
+with Session(engine()) as s:
+    recent = s.exec(select(Search).order_by(col(Search.id).desc()).limit(8)).all()
+if recent:
+    st.subheader("Recent searches")
+    for r in recent:
+        cols = st.columns([5, 1])
+        cols[0].write(search_label(r))
+        if cols[1].button("Show", key=f"show-{r.id}"):
+            st.session_state["current_search_id"] = r.id
+            st.rerun()

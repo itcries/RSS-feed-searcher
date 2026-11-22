@@ -13,6 +13,23 @@ import httpx
 RobotsVerdict = tuple[bool, str | None]
 
 
+def _exact_agent_match(parser: RobotFileParser) -> RobotFileParser:
+    """Make user-agent groups match by exact product token (RFC 9309).
+
+    The stdlib matches by substring, so a group for "Fetch" would wrongly apply to
+    "ContentFetch". The ``*`` group lives in ``default_entry`` and is unaffected.
+    """
+    for entry in getattr(parser, "entries", []):
+        agents = [a.lower() for a in entry.useragents]
+
+        def applies_to(useragent: str, _agents: list[str] = agents) -> bool:
+            token = useragent.split("/")[0].strip().lower()
+            return token in _agents
+
+        entry.applies_to = applies_to
+    return parser
+
+
 class RobotsChecker:
     """Fetches each host's robots.txt once and answers ``can_fetch``.
 
@@ -47,7 +64,7 @@ class RobotsChecker:
             rp.parse([])  # no rules → allow all
         else:
             rp.parse(r.text.splitlines())
-        return rp
+        return _exact_agent_match(rp)
 
     async def check(self, url: str) -> RobotsVerdict:
         parts = urlsplit(url)

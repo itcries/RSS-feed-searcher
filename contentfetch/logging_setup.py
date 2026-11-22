@@ -58,6 +58,9 @@ def setup_logging(cfg: AppConfig) -> None:
     root.setLevel(cfg.logging.level.upper())
     root.addHandler(handler)
     # Third-party libraries are chatty and may log full URLs with keys.
-    for noisy in ("httpx", "httpcore", "trafilatura", "htmldate", "urllib3", "filelock"):
+    for noisy in (
+        "httpx", "httpx2", "httpcore", "trafilatura", "htmldate", "urllib3", "filelock",
+        "huggingface_hub", "sentence_transformers", "readability",
+    ):  # fmt: skip
         logging.getLogger(noisy).setLevel(logging.WARNING)
     _configured = True

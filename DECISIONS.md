@@ -29,7 +29,7 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **Listing pages** are detected by URL patterns (`/tag/`, `/category/`, `/page/2`, homepages) and by link density in the raw HTML (> 50 % of words inside links).
 
 ## Ranking
-- **Score (0–100)** = weighted sum of normalised parts (weights in `config.yaml`): BM25 25, semantic 30, title/headings 15, freshness 10, depth 12, metadata 8. Trusted-domain bonus points are added on top, capped at 100.
+- **Score (0–100)** = weighted sum of normalised parts (weights in `config.yaml`): BM25 25, semantic 30, title/headings 15, freshness 10, depth 12, metadata 8. Quality parts (freshness, depth, metadata) are multiplied by a relevance gate (`min(1, 2 × relevance)`), so an off-topic but long, well-tagged page can't outrank a relevant one. Trusted-domain bonus points are added on top, capped at 100.
 - **Embeddings are optional.** `sentence-transformers` + PyTorch (~1.5 GB) install as an extra. If missing or disabled, the semantic weight is dropped and the others are renormalised.
 - **Light stemming** for keyword matching (English plural/-ing; Ukrainian case endings) so "каву" matches "кава". No external stemmer dependency.
 - **Freshness** decays with a one-year half-life; articles without dates get a neutral 0.3.
