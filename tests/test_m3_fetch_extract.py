@@ -290,3 +290,20 @@ async def test_robots_exact_agent_matching() -> None:
         assert (
             await f.fetch("https://w.test/w/index.php")
         ).skip_reason == "disallowed by robots.txt"
+
+
+def test_clean_author() -> None:
+    from contentfetch.core.extract.extractor import clean_author
+
+    assert (
+        clean_author("Микола Бондар Експерт із якості кави та чаю Розробка рецептів")
+        == "Микола Бондар"
+    )
+    assert clean_author("Jane Doe") == "Jane Doe"
+    assert (
+        clean_author("Jane Doe, John Smith, Ann Lee, Bob Ray")
+        == "Jane Doe, John Smith, Ann Lee, Bob Ray"
+    )
+    assert clean_author("  ") is None
+    assert clean_author("Sam Lee Senior Editor at Coffee Weekly") == "Sam Lee"
+    assert clean_author("Staff") == "Staff"

@@ -114,6 +114,8 @@ def _finish(engine: Engine, job_id: int, status: str, error: str | None = None) 
         job.status = status
         job.error = error
         job.finished_at = datetime.now(UTC)
+        if status == JobStatus.DONE:
+            job.progress = "done"
         s.add(job)
         s.commit()
 

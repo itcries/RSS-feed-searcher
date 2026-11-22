@@ -140,8 +140,19 @@ def progress_panel(search_id: int) -> None:
     m[4].metric("Saved", search.n_saved)
     if job is not None:
         job_controls(job, "progress")
-    if search.status == SearchStatus.FAILED and search.error:
-        st.error(search.error)
+    if search.status == SearchStatus.FAILED:
+        if search.error:
+            st.error(search.error)
+        with Session(engine()) as s:
+            last = s.exec(
+                select(Job).where(Job.search_id == search_id).order_by(col(Job.id).desc())
+            ).first()
+        if last is not None and last.id is not None and job is None:
+            if st.button("🔁 Retry", key=f"retry-{search_id}"):
+                from contentfetch.core.jobs.batch import retry_job
+
+                retry_job(engine(), last.id)
+                st.rerun(scope="app")
     errors = (search.stats or {}).get("search_errors") or []
     if errors:
         with st.expander(f"{len(errors)} search request(s) failed (others continued)"):

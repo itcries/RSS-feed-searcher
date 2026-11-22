@@ -128,6 +128,30 @@ def clean_title(title: str, site_name: str | None, domain: str) -> str:
     return t
 
 
+_ROLE_WORDS = {
+    "editor", "senior", "writer", "journalist", "expert", "contributor", "author", "staff",
+    "reporter", "founder", "ceo", "експерт", "редактор", "автор", "журналіст", "журналістка",
+    "засновник", "засновниця", "копірайтер", "бариста",
+}  # fmt: skip
+
+
+def clean_author(author: str | None) -> str | None:
+    """Trim bylines that swallowed a bio/job title ("Jane Doe Senior Editor Coffee Expert...")."""
+    if not author:
+        return None
+    a = " ".join(author.split()).strip(" ,;|-")
+    words = a.split()
+    cut = next(
+        (i for i, w in enumerate(words) if i >= 1 and w.strip(",.").casefold() in _ROLE_WORDS), None
+    )
+    if cut is not None:
+        words = words[:cut]
+    elif ";" not in a and "," not in a and len(words) > 6:
+        words = words[:3]
+    a = " ".join(words).strip(" ,;|-")
+    return a[:120] or None
+
+
 def find_canonical(html: str) -> str | None:
     m = _CANONICAL_RE.search(html[:200_000])
     if not m:
@@ -248,7 +272,7 @@ def extract_article(html: str, url: str) -> Extracted | None:
         text=text.strip(),
         markdown=md,
         html=clean_html,
-        author=(getattr(meta, "author", None) or None),
+        author=clean_author(getattr(meta, "author", None)),
         published=published,
         updated=updated,
         site_name=site_name,
