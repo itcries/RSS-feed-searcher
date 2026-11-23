@@ -58,7 +58,8 @@ def web_search_tool(max_uses: int) -> dict[str, Any]:
         "type": "web_search_20260209",
         "name": "web_search",
         "max_uses": max_uses,
-        "user_location": {"type": "approximate", "country": "UA", "timezone": "Europe/Kyiv"},
+        # No user_location: the API rejects country "UA". The prompt asks for Ukrainian
+        # searches and Ukrainian sources instead.
     }
 
 

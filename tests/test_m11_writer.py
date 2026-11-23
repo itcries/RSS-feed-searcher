@@ -271,7 +271,7 @@ def test_research_mode_uses_web_search_resumes_and_records_pages() -> None:
     assert "Searching the web" in shown and shown.endswith("# Стаття 74")
     tool = client.calls[0]["tools"][0]
     assert tool["type"] == "web_search_20260209" and tool["max_uses"] == 3
-    assert tool["user_location"]["country"] == "UA"
+    assert "user_location" not in tool  # the API rejects country "UA"
     # The paused turn is sent back as the assistant message, with no extra user message.
     resumed = client.calls[1]["messages"]
     assert [m["role"] for m in resumed] == ["user", "assistant"] and use in resumed[1]["content"]
