@@ -21,6 +21,9 @@ MODELS: dict[str, tuple[str, float, float]] = {
 _FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WEB_SEARCH_USD = 0.01  # per search ($10 per 1,000)
+CACHE_WRITE = 1.25  # × input price (5-minute cache)
+# Cache reads, × input price.
+CACHE_READ = {"claude-opus-5-5": 0.05, "claude-sonnet-5-5": 0.05, "claude-haiku-5-5": 0.1}
 _MAX_RESUMES = 4  # pause_turn continuations during long research
 
 
@@ -37,6 +40,8 @@ class WriteResult:
     cost_usd: float
     truncated: bool
     searches: int = 0
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
     search_queries: list[str] = field(default_factory=list)
     # Pages Claude cited (or, if none cited, found) during research: {"url", "title"}
     found_pages: list[dict[str, str]] = field(default_factory=list)
@@ -47,9 +52,23 @@ def estimate_tokens(text: str) -> int:
     return int(len(text) / 2.5) + 1
 
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int, searches: int = 0) -> float:
+def cost_usd(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    searches: int = 0,
+    cache_write: int = 0,
+    cache_read: int = 0,
+) -> float:
+    """Price of a request. ``input_tokens`` are the uncached ones (as the API reports)."""
     _, pin, pout = MODELS.get(model, ("", 4.0, 20.0))
-    tokens = (input_tokens * pin + output_tokens * pout) / 1_000_000
+    read = CACHE_READ.get(model, 0.1)
+    tokens = (
+        input_tokens * pin
+        + cache_write * pin * CACHE_WRITE
+        + cache_read * pin * read
+        + output_tokens * pout
+    ) / 1_000_000
     return round(tokens + searches * WEB_SEARCH_USD, 4)
 
 
@@ -121,6 +140,9 @@ class ArticleStream:
         }
         if research:
             self.kwargs["tools"] = [web_search_tool(max_searches)]
+            # Research re-reads the sources in every round; cached reads cost 5-10 % of
+            # the input price. (A single-round request would only pay the 1.25× write.)
+            self.kwargs["cache_control"] = {"type": "ephemeral"}
         if model in _FALLBACK_MODELS:
             self.kwargs["betas"] = [_FALLBACK_BETA]
             self.kwargs["fallbacks"] = "default"
@@ -130,7 +152,7 @@ class ArticleStream:
         model = self.kwargs["model"]
         messages: list[dict[str, Any]] = [{"role": "user", "content": self.user}]
         blocks: list[Any] = []
-        in_tok = out_tok = searches = 0
+        in_tok = out_tok = searches = c_write = c_read = 0
         final: Any = None
         try:
             for _ in range(_MAX_RESUMES + 1):
@@ -148,6 +170,8 @@ class ArticleStream:
                 blocks.extend(final.content)
                 in_tok += final.usage.input_tokens
                 out_tok += final.usage.output_tokens
+                c_write += int(getattr(final.usage, "cache_creation_input_tokens", 0) or 0)
+                c_read += int(getattr(final.usage, "cache_read_input_tokens", 0) or 0)
                 stu = getattr(final.usage, "server_tool_use", None)
                 searches += int(getattr(stu, "web_search_requests", 0) or 0)
                 if final.stop_reason != "pause_turn":
@@ -172,15 +196,18 @@ class ArticleStream:
             model=final.model or model,
             input_tokens=in_tok,
             output_tokens=out_tok,
-            cost_usd=cost_usd(model, in_tok, out_tok, searches),
+            cost_usd=cost_usd(model, in_tok, out_tok, searches, c_write, c_read),
             truncated=final.stop_reason == "max_tokens",
             searches=searches,
+            cache_write_tokens=c_write,
+            cache_read_tokens=c_read,
             search_queries=queries,
             found_pages=pages,
         )
         log.info(
             "article written",
             extra={"model": self.result.model, "input_tokens": in_tok,
+                   "cache_write": c_write, "cache_read": c_read,
                    "output_tokens": out_tok, "searches": searches},
         )  # fmt: skip
 

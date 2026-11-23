@@ -324,6 +324,13 @@ with tabs[6]:
         float(wr.max_overlap_percent), step=1.0,
     )  # fmt: skip
     wr.max_tokens = c3.number_input("Max output tokens", 2000, 128000, wr.max_tokens, step=1000)
+    wr.max_words_per_source = st.number_input(
+        "Words used from each source (0 = whole text; lower = cheaper)",
+        0,
+        20000,
+        wr.max_words_per_source,
+        step=250,
+    )
     c1, c2 = st.columns([3, 1])
     wr.research = c1.checkbox(
         "Research the topic on the web by default (Claude checks facts and finds newer info)",

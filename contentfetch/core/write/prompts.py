@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from html import escape
 
@@ -130,13 +131,31 @@ def build_system_prompt(
     return prompt
 
 
-def build_user_message(brief: Brief) -> str:
+def shorten(markdown: str, max_words: int) -> str:
+    """At most ``max_words`` words, cut at a paragraph end; links and images dropped."""
+    md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", markdown)  # images
+    md = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", md)  # links → their text
+    md = re.sub(r"\n{3,}", "\n\n", md).strip()
+    if max_words <= 0 or len(md.split()) <= max_words:
+        return md
+    out: list[str] = []
+    n = 0
+    for para in md.split("\n\n"):
+        w = len(para.split())
+        if n + w > max_words and out:
+            break
+        out.append(para)
+        n += w
+    return "\n\n".join(out) + "\n\n[… the rest of this source is left out]"
+
+
+def build_user_message(brief: Brief, max_words_per_source: int = 0) -> str:
     parts = ["<brief>", render_brief(brief).strip(), "</brief>", "", "<sources>"]
     for s in brief.sources:
         attrs = (
             f'n="{s.n}" title="{escape(s.title)}" url="{escape(s.url)}" '
             f'site="{escape(s.site_name or s.domain)}" language="{s.language or ""}"'
         )
-        parts += [f"<source {attrs}>", s.markdown.strip(), "</source>"]
+        parts += [f"<source {attrs}>", shorten(s.markdown, max_words_per_source), "</source>"]
     parts += ["</sources>", "", "Write the article now."]
     return "\n".join(parts)

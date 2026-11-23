@@ -297,3 +297,34 @@ def test_prompt_research_and_angle_sections() -> None:
         language="uk", keyword="x", template="", words=900, add_sources=False
     )
     assert "web_search" not in plain and "Angle" not in plain
+
+
+def test_shorten_sources_and_cache_pricing() -> None:
+    from contentfetch.core.write.prompts import shorten
+
+    md = (
+        "Перший абзац [посилання](https://x.ua/very/long?url=1) ![img](https://x.ua/a.webp)\n\n"
+        + ("слово " * 50 + "\n\n") * 4
+    )
+    short = shorten(md, 60)
+    assert "https://" not in short and "посилання" in short
+    assert short.endswith("[… the rest of this source is left out]")
+    assert len(short.split()) < 80
+    assert "left out" not in shorten("короткий текст", 1500)
+    assert shorten(md, 0).count("слово") == 200  # 0 = whole text (links still removed)
+    brief = build_brief("кава", [_src(1, TEXT_A, [])])
+    brief.sources[0].markdown = md
+    assert "left out" in build_user_message(brief, 60)
+    # Sonnet: 100k cached reads cost 5 % of input; a cache write costs 125 %.
+    assert cost_usd("claude-sonnet-5-5", 0, 0, cache_read=100_000) == 0.01
+    assert cost_usd("claude-sonnet-5-5", 0, 0, cache_write=100_000) == 0.25
+
+
+def test_cache_only_with_research() -> None:
+    plain = _FakeClient(_final("x"), ["x"])
+    _run(plain, "claude-sonnet-5-5")
+    assert "cache_control" not in plain.calls[0]
+    res = _FakeClient(_final("x"), ["x"])
+    list(ArticleStream(res, model="claude-sonnet-5-5", effort="low", max_tokens=2000,
+                       system="S", user="U", research=True))  # fmt: skip
+    assert res.calls[0]["cache_control"] == {"type": "ephemeral"}

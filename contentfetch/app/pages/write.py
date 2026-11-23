@@ -168,7 +168,14 @@ def _new_article(search: Search, sid: int) -> None:
         "Max searches", 1, 20, cfg.writer.max_searches, key=f"write-maxs-{sid}",
         disabled=not research,
     )  # fmt: skip
-    add_sources = st.checkbox("Add a list of sources at the end", value=False)
+    c1, c2 = st.columns([3, 1])
+    add_sources = c1.checkbox("Add a list of sources at the end", value=False)
+    per_source = c2.number_input(
+        "Words used per source", 0, 20000, cfg.writer.max_words_per_source, step=250,
+        key=f"write-wps-{sid}",
+        help="Long sources are the main cost. Each source is cut at a paragraph end after "
+        "this many words (0 = whole text). Links and images are left out.",
+    )  # fmt: skip
 
     with st.expander("📋 Content brief (no AI)"):
         brief_md = render_brief(brief)
@@ -182,23 +189,30 @@ def _new_article(search: Search, sid: int) -> None:
         add_sources=add_sources, notes=notes, angle=angle, research=research,
         max_searches=int(max_searches),
     )  # fmt: skip
-    user = build_user_message(brief)
+    user = build_user_message(brief, int(per_source))
     with st.expander("Prompt that will be sent (copy it to use in claude.ai instead)"):
         st.code(system + "\n\n" + user, language="markdown", wrap_lines=True, height=300)
 
     model = cfg.writer.model
     in_tok = estimate_tokens(system + user)
     out_tok = int(words * 2.2) + 3000  # article (Cyrillic ≈ 2 tokens per word) + thinking
-    n_search = int(max_searches) if research else 0
     if research:
-        # Each search adds its result pages to the input; long research may resume turns.
-        in_tok = int(in_tok * 1.3) + n_search * 6000
+        # Round 1 writes the input to the cache; each search adds a round that re-reads it
+        # from the cache (cheap) plus the new search results (~6k tokens each).
+        n = int(max_searches)
         out_tok += 2000
-    low = cost_usd(model, in_tok, out_tok, n_search // 2)
-    high = cost_usd(model, int(in_tok * 1.5), out_tok, n_search)
+
+        def _cost(searches: int) -> float:
+            return cost_usd(model, searches * 6000, out_tok, searches,
+                            cache_write=in_tok, cache_read=in_tok * searches)  # fmt: skip
+
+        price = f"${_cost(max(1, n // 2)):.2f}–{_cost(n):.2f}"
+    else:
+        price = f"${cost_usd(model, in_tok, out_tok):.2f}"
     st.caption(
         f"Model: {MODELS.get(model, (model,))[0]} · about {in_tok:,} input tokens · "
-        f"estimated cost ≈ ${low:.2f}" + (f"–{high:.2f}" if research else "")
+        f"estimated cost ≈ {price}. Cheaper: fewer sources, fewer words per source, research "
+        "off, or Sonnet/Haiku in Settings → Writing."
     )
 
     if st.button("✍️ Write with Claude", type="primary", disabled=not api_key):
@@ -242,6 +256,19 @@ def _new_article(search: Search, sid: int) -> None:
             f"{result.searches} web searches · "
             f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%)"
         )
+        md_path = Path(draft.path or "")
+        d1, d2, _ = st.columns([1, 1, 3])
+        if md_path.with_suffix(".docx").exists():
+            d1.download_button(
+                "⬇️ Download .docx", md_path.with_suffix(".docx").read_bytes(),
+                file_name=md_path.with_suffix(".docx").name, on_click="ignore", type="primary",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )  # fmt: skip
+        if md_path.exists():
+            d2.download_button(
+                "⬇️ Download .md", md_path.read_bytes(), file_name=md_path.name,
+                mime="text/markdown", on_click="ignore",
+            )  # fmt: skip
         st.caption("Open the **Drafts** tab to review, edit and re-check it.")
 
 
@@ -309,13 +336,13 @@ with tab_drafts:
             if md_path and md_path.exists():
                 c1.download_button(
                     "⬇️ .md", md_path.read_bytes(), file_name=md_path.name,
-                    mime="text/markdown", key=f"dl-md-{d.id}",
+                    mime="text/markdown", key=f"dl-md-{d.id}", on_click="ignore",
                 )  # fmt: skip
                 docx = md_path.with_suffix(".docx")
                 if docx.exists():
                     c2.download_button(
                         "⬇️ .docx", docx.read_bytes(), file_name=docx.name,
-                        key=f"dl-docx-{d.id}",
+                        key=f"dl-docx-{d.id}", on_click="ignore",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     )  # fmt: skip
                 if c3.button("📂 Show in Finder", key=f"finder-{d.id}"):

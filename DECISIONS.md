@@ -107,3 +107,10 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 ## Background worker process
 - **Bug found:** the job worker was a thread started on the first page view (`st.cache_resource`). After a restart, queued jobs waited until someone opened the app in a browser, so a re-run looked "stuck".
 - **Fix:** `make run` (scripts/run.sh) starts `python -m contentfetch.cli worker` next to Streamlit and stops it on exit. One worker at a time via a file lock (`~/ContentFetch/worker.lock`): the app's own thread starts only when no worker process holds the lock, and takes over if that process dies. Jobs are claimed atomically (`UPDATE … WHERE status='queued'`), and each job loads `config.yaml` fresh, so Settings changes apply without restarting the worker.
+
+## Writer cost (user feedback: first article cost $0.56 on Sonnet 5.5)
+- **Finding:** 249k input tokens, 5.6k output, 1 search: 89 % of the price was input. The 8 sources were ~46k tokens (up to 4,165 words each), and with web search the server-side loop re-reads the whole input in every round.
+- **Prompt caching** (top-level `cache_control`, 5-minute) only when research is on: later rounds read the sources at 0.05× (Opus/Sonnet 5.5) / 0.1× (Haiku). Without research a request has one round, so caching would only add the 1.25× write. Cost now counts `cache_creation_input_tokens` (1.25×) and `cache_read_input_tokens`.
+- **Words per source:** default 1,500 (setting + per-article field; 0 = whole text), cut at a paragraph end with a visible "[… the rest of this source is left out]" marker; link targets and images are removed from what is sent (the brief is still built from full texts).
+- **Research is off by default** now (was on); the user turns it on per article.
+- **Download buttons** (.docx, .md) appear right after writing (`on_click="ignore"`, so the page doesn't rerun and the article stays visible).

@@ -180,10 +180,12 @@ class WriterConfig(BaseModel):
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_tokens: int = Field(32000, ge=2000, le=128000)
     max_sources: int = Field(10, ge=1, le=30)
+    # Words sent to Claude from each source (0 = all). Long sources are the main cost.
+    max_words_per_source: int = Field(1500, ge=0, le=20000)
     # Originality check: share of the draft's 8-word phrases found in one source.
     max_overlap_percent: float = Field(8.0, ge=0, le=100)
     # Let Claude search the web while writing (checks facts, finds newer/extra information).
-    research: bool = True
+    research: bool = False
     max_searches: int = Field(5, ge=1, le=20)
     templates: list[PromptTemplate] = Field(default_factory=_default_templates)
 
