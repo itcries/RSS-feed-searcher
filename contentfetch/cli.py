@@ -41,14 +41,36 @@ def cmd_clear_cache() -> int:
     return 0
 
 
+def cmd_worker() -> int:
+    """Run queued jobs until stopped (started by ``make run`` next to the app)."""
+    import signal
+
+    from contentfetch.core.jobs.queue import Worker, lock_path
+    from contentfetch.logging_setup import setup_logging
+
+    cfg = get_config()
+    setup_logging(cfg)
+    worker = Worker(get_engine(cfg.db_path), lock=lock_path(cfg))
+    signal.signal(signal.SIGTERM, lambda *_: worker.stop())
+    try:
+        worker.run_forever()
+    except RuntimeError as e:
+        print(f"Worker not started: {e}")
+        return 0
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="contentfetch")
-    parser.add_argument("command", choices=["init-db", "download-model", "clear-cache"])
+    parser.add_argument("command", choices=["init-db", "download-model", "clear-cache", "worker"])
     args = parser.parse_args(argv)
     return {
         "init-db": cmd_init_db,
         "download-model": cmd_download_model,
         "clear-cache": cmd_clear_cache,
+        "worker": cmd_worker,
     }[args.command]()
 
 

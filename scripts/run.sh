@@ -30,7 +30,13 @@ else
   echo "Warning: Docker not found; SearXNG search will be unavailable."
 fi
 
+# Background jobs (searches, saving) run in their own process, so they don't wait for
+# someone to open the app in a browser.
+uv run python -m contentfetch.cli worker &
+WORKER_PID=$!
+trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
+
 echo "ContentFetch: http://localhost:8501  (Ctrl+C to stop)"
-exec uv run streamlit run contentfetch/app/main.py \
+uv run streamlit run contentfetch/app/main.py \
   --server.port 8501 --server.address localhost \
   --browser.gatherUsageStats false --server.headless true

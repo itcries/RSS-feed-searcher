@@ -6,7 +6,7 @@ import streamlit as st
 from sqlalchemy.engine import Engine
 
 from contentfetch.config import get_config
-from contentfetch.core.jobs.queue import Worker
+from contentfetch.core.jobs.queue import Worker, lock_path
 from contentfetch.db.session import get_engine
 from contentfetch.logging_setup import setup_logging
 
@@ -21,7 +21,7 @@ def _engine() -> Engine:
 @st.cache_resource
 def _worker() -> Worker:
     """One worker thread per Streamlit server process; resumes interrupted jobs on start."""
-    return Worker(_engine()).start()
+    return Worker(_engine(), lock=lock_path(get_config())).start()
 
 
 def engine() -> Engine:

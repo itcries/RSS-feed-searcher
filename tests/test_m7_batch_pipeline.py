@@ -212,3 +212,28 @@ def test_full_pipeline_with_mocked_search_and_fixtures(engine, cfg: AppConfig) -
     report = (folder / "search_report.md").read_text()
     assert "## Queries" in report and "| Saved | 1 |" in report
     assert len(list(csv.DictReader((folder / "index.csv").open(encoding="utf-8-sig")))) == 1
+
+
+def test_worker_lock_single_worker_and_atomic_claim(engine, tmp_path) -> None:
+    from contentfetch.core.jobs.queue import Worker, WorkerLock, _next_job, enqueue
+    from contentfetch.db.models import Search
+
+    lock = tmp_path / "worker.lock"
+    a, b = WorkerLock(lock), WorkerLock(lock)
+    assert a.acquire() and not b.acquire() and b.held_elsewhere()
+    # The app's thread doesn't start while another worker holds the lock…
+    w = Worker(engine, lock=lock).start()
+    assert w.external and w.alive
+    a.release()
+    assert not w.alive  # …and notices when that worker is gone (app restarts its own).
+    from sqlmodel import Session
+
+    with Session(engine) as s:
+        search = Search(primary_keyword="x")
+        s.add(search)
+        s.commit()
+        s.refresh(search)
+    job = enqueue(engine, search.id)
+    first, second = _next_job(engine), _next_job(engine)
+    assert first is not None and first.id == job.id and first.status == "running"
+    assert second is None  # already claimed

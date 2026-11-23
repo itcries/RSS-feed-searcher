@@ -7,17 +7,21 @@ pipeline resumes from what's already stored in the DB.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
-from contentfetch.config import AppConfig, Secrets, get_config, get_secrets
+from contentfetch.config import AppConfig, Secrets, get_secrets, load_config
 from contentfetch.core import pipeline
 from contentfetch.core.search import SearchError
 from contentfetch.db.models import (
@@ -88,19 +92,27 @@ def recover_interrupted(engine: Engine) -> int:
 
 
 def _next_job(engine: Engine) -> Job | None:
+    """Claim the oldest queued job. Atomic, so two workers never take the same job."""
     with Session(engine, expire_on_commit=False) as s:
-        job = s.exec(
-            select(Job).where(Job.status == JobStatus.QUEUED).order_by(col(Job.id))
-        ).first()
-        if job is None:
-            return None
-        job.status = JobStatus.RUNNING
-        job.attempts += 1
-        job.started_at = datetime.now(UTC)
-        s.add(job)
-        s.commit()
-        s.refresh(job)
-        return job
+        while True:
+            job = s.exec(
+                select(Job).where(Job.status == JobStatus.QUEUED).order_by(col(Job.id))
+            ).first()
+            if job is None:
+                return None
+            claimed = s.exec(
+                update(Job)
+                .where(col(Job.id) == job.id, col(Job.status) == JobStatus.QUEUED)
+                .values(
+                    status=JobStatus.RUNNING,
+                    attempts=Job.attempts + 1,
+                    started_at=datetime.now(UTC),
+                )
+            )
+            s.commit()
+            if claimed.rowcount == 1:
+                s.refresh(job)
+                return job
 
 
 def _finish(engine: Engine, job_id: int, status: str, error: str | None = None) -> None:
@@ -231,7 +243,7 @@ def run_next_job(
     if job is None:
         return False
     assert job.id is not None
-    cfg = cfg or get_config()
+    cfg = cfg or load_config()  # fresh per job: Settings may have changed
     secrets = secrets or get_secrets()
     log.info("job started", extra={"job_id": job.id, "kind": job.kind, "search_id": job.search_id})
     try:
@@ -258,16 +270,68 @@ def run_next_job(
 # --------------------------------------------------------------------------- worker thread
 
 
-class Worker:
-    """Single background thread processing the queue, one job at a time."""
+class WorkerLock:
+    """Only one worker (thread or process) runs jobs: whoever holds this file lock."""
 
-    def __init__(self, engine: Engine, idle_seconds: float = 1.0) -> None:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._fd: int | None = None
+
+    def acquire(self) -> bool:
+        if self._fd is not None:
+            return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        os.ftruncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode())
+        self._fd = fd
+        return True
+
+    def held_elsewhere(self) -> bool:
+        """True if another process (e.g. ``contentfetch.cli worker``) holds the lock."""
+        if self._fd is not None:
+            return False
+        if self.acquire():
+            self.release()
+            return False
+        return True
+
+    def release(self) -> None:
+        if self._fd is not None:
+            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            os.close(self._fd)
+            self._fd = None
+
+
+def lock_path(cfg: AppConfig) -> Path:
+    return cfg.db_path.parent / "worker.lock"
+
+
+class Worker:
+    """Background thread processing the queue, one job at a time.
+
+    ``make run`` starts a separate worker process (``python -m contentfetch.cli worker``)
+    so jobs run even when no browser has the app open. Then the app's thread doesn't start
+    (the lock is taken); if that process is gone, the app runs jobs itself.
+    """
+
+    def __init__(self, engine: Engine, idle_seconds: float = 1.0, lock: Path | None = None) -> None:
         self.engine = engine
         self.idle = idle_seconds
+        self.lock = WorkerLock(lock) if lock else None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="contentfetch-worker", daemon=True)
+        self.external = False
 
     def start(self) -> Worker:
+        if self.lock is not None and not self.lock.acquire():
+            self.external = True  # another process is the worker
+            return self
         n = recover_interrupted(self.engine)
         if n:
             log.info("resuming interrupted jobs", extra={"count": n})
@@ -279,7 +343,18 @@ class Worker:
 
     @property
     def alive(self) -> bool:
+        if self.external:
+            return self.lock is not None and self.lock.held_elsewhere()
         return self._thread.is_alive()
+
+    def run_forever(self) -> None:
+        """Run in the calling thread (worker process)."""
+        if self.lock is not None and not self.lock.acquire():
+            raise RuntimeError(f"another worker is already running ({self.lock.path})")
+        n = recover_interrupted(self.engine)
+        if n:
+            log.info("resuming interrupted jobs", extra={"count": n})
+        self._loop()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
