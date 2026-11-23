@@ -76,3 +76,40 @@ async def test_research_counts_errors_and_plain_list_format() -> None:
     respx.get("http://sx/autocompleter").mock(side_effect=reply)
     words, errors = await research({"uk": "відстрочка"}, "http://sx", alphabet=False)
     assert errors == 1 and {k.keyword for k in words} >= {"відстрочка батькам"}
+
+
+def test_difficulty_estimate() -> None:
+    from contentfetch.core.difficulty import estimate, label_for, opportunity, site_tier
+
+    assert site_tier("https://zakon.rada.gov.ua/laws/x") == "official"
+    assert site_tier("https://army.gov.ua/a") == "official"
+    assert site_tier("https://tsn.ua/a") == "big media"
+    assert site_tier("https://sud.ua/a") == "legal portal"
+    assert site_tier("https://www.facebook.com/x") == "forum/social"
+    assert site_tier("https://inseinin.com.ua/a") == "site"
+    strong = [{"url": f"https://{d}/a", "title": "Оскарження ВЛК: ціна послуг"}
+              for d in ["zakon.rada.gov.ua", "tsn.ua", "sud.ua", "unian.ua", "mod.gov.ua"] * 2]  # fmt: skip
+    weak = [{"url": f"https://site{i}.com.ua/a", "title": "Як пройти ВЛК"} for i in range(6)]
+    hard, easy = estimate("оскарження влк ціна", strong), estimate("оскарження влк ціна", weak)
+    assert hard.score > 70 and hard.label == "very hard" and hard.targeting == 1.0
+    assert easy.score < 30 and easy.label == "easy" and easy.targeting == 0
+    assert easy.results == 6 and easy.top[0]["tier"] == "site"
+    assert estimate("x", []).label == "unknown"
+    assert label_for(45) == "medium" and opportunity(80, 25) == 60.0
+
+
+@respx.mock
+async def test_difficulty_check_via_searxng() -> None:
+    from contentfetch.core.difficulty import check
+
+    respx.get("http://sx/search").mock(
+        side_effect=[
+            httpx.Response(200, json={"results": [{"url": "https://a.com.ua/x", "title": "t"}]}),
+            httpx.Response(
+                200, json={"results": [], "unresponsive_engines": [["google", "CAPTCHA"]]}
+            ),
+        ]
+    )
+    res = await check([("k1", "uk"), ("k2", "uk")], "http://sx", delay=0)
+    assert res[0].results == 1 and not res[0].error
+    assert "rate-limiting" in res[1].error

@@ -12,12 +12,15 @@ from sqlmodel import Session, col, select
 from contentfetch.app.state import engine
 from contentfetch.app.ui import searxng_warning
 from contentfetch.config import get_config
+from contentfetch.core.difficulty import check as check_difficulty
+from contentfetch.core.difficulty import opportunity
 from contentfetch.core.jobs.queue import enqueue
 from contentfetch.core.keywords import INTENT_LABELS, research
 from contentfetch.core.pipeline import create_search
 from contentfetch.db.models import KeywordResearch
 
 MAX_QUERIES_PER_SEARCH = 30
+MAX_DIFFICULTY_CHECKS = 30
 
 st.title("🔑 Keyword Research")
 st.caption(
@@ -97,12 +100,21 @@ df = pd.DataFrame(run.keywords)
 if df.empty:
     st.write("No keywords in this research.")
     st.stop()
+for c, default in (("difficulty", float("nan")), ("kd_label", ""), ("opportunity", float("nan"))):
+    if c not in df.columns:
+        df[c] = default
 
-m1, m2, m3, m4 = st.columns(4)
+checked = df["difficulty"].notna()
+m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("Keywords", len(df))
 m2.metric("Questions", int(df["question"].sum()))
 m3.metric("Commercial", int((df["intent"] == "commercial").sum()))
 m4.metric("Topic clusters", df["cluster"].nunique())
+m5.metric(
+    "Difficulty checked", f"{int(checked.sum())}",
+    help="Average difficulty of checked keywords: "
+    + (f"{df.loc[checked, 'difficulty'].mean():.0f}" if checked.any() else "—"),
+)  # fmt: skip
 
 f1, f2, f3, f4 = st.columns([3, 3, 2, 2])
 text_q = f1.text_input("Filter by words", key=f"kwq-{run.id}")
@@ -121,10 +133,19 @@ view = df[
     & (df["question"] if only_q else True)
 ]
 
-tab_list, tab_clusters = st.tabs([f"Keywords ({len(view)})", "By topic cluster"])
+sort_by = st.radio(
+    "Sort by", ["popularity", "opportunity", "difficulty"], horizontal=True, key=f"kws-{run.id}",
+    format_func=lambda x: {"popularity": "Popularity", "opportunity": "Opportunity (popular & easy)",
+                           "difficulty": "Difficulty (easiest first)"}[x],
+)  # fmt: skip
+view = view.sort_values(sort_by, ascending=sort_by == "difficulty", na_position="last")
+
+tab_list, tab_clusters, tab_serp = st.tabs(
+    [f"Keywords ({len(view)})", "By topic cluster", "Who ranks now"]
+)
 with tab_list:
-    table = view[["keyword", "popularity", "intent", "question", "cluster", "words", "language",
-                  "hits", "best_position"]].copy()  # fmt: skip
+    table = view[["keyword", "popularity", "difficulty", "kd_label", "opportunity", "intent",
+                  "question", "cluster", "words", "language", "hits", "best_position"]].copy()  # fmt: skip
     table.insert(0, "select", False)
     edited = st.data_editor(
         table, key=f"kw-table-{run.id}", hide_index=True, width="stretch", height=480,
@@ -134,6 +155,17 @@ with tab_list:
             "keyword": st.column_config.TextColumn("Keyword", width="large"),
             "popularity": st.column_config.ProgressColumn("Popularity", min_value=0, max_value=100,
                                                          format="%.0f"),
+            "difficulty": st.column_config.ProgressColumn(
+                "Difficulty", min_value=0, max_value=100, format="%.0f",
+                help="0–100, estimated from who ranks in the top 10 now. Empty = not checked "
+                "yet: tick keywords and press «Check difficulty».",
+            ),
+            "kd_label": st.column_config.TextColumn("Level"),
+            "opportunity": st.column_config.ProgressColumn(
+                "Opportunity", min_value=0, max_value=100, format="%.0f",
+                help="Popularity × (100 − difficulty) / 100: popular keywords with weak "
+                "competition score highest.",
+            ),
             "intent": st.column_config.TextColumn("Intent"),
             "question": st.column_config.CheckboxColumn("Question"),
             "cluster": st.column_config.TextColumn("Topic cluster", width="medium"),
@@ -143,6 +175,19 @@ with tab_list:
         },
     )  # fmt: skip
     selected = [str(k) for k in edited.loc[edited["select"], "keyword"]]
+
+with tab_serp:
+    done_kw = [r for r in run.keywords if r.get("kd_top")]
+    if not done_kw:
+        st.write("Check difficulty for some keywords first.")
+    else:
+        pick_kw = st.selectbox("Keyword", [r["keyword"] for r in done_kw], key=f"kwserp-{run.id}")
+        row = next(r for r in done_kw if r["keyword"] == pick_kw)
+        st.caption(
+            f"Difficulty {row['difficulty']:.0f} ({row['kd_label']}) · site strength "
+            f"{row.get('kd_strength', 0):.2f} · titles targeting it {row.get('kd_targeting', 0):.0%}"
+        )
+        st.dataframe(pd.DataFrame(row["kd_top"]), hide_index=True, width="stretch")
 
 with tab_clusters:
     sizes = Counter(view["cluster"])
@@ -158,9 +203,51 @@ use = selected or []
 st.caption(
     f"{len(use)} selected. Tick keywords in the table (✓); actions use the selected ones."
     if use
-    else "Tick keywords in the table (✓) to use them below."
+    else "Tick keywords in the table (✓) to use them below. «Check difficulty» without a "
+    "selection checks the 20 most popular unchecked keywords."
 )
-c1, c2, c3 = st.columns(3)
+c0, c1, c2, c3 = st.columns(4)
+unchecked_top = [
+    r["keyword"] for _, r in view.sort_values("popularity", ascending=False).iterrows()
+    if pd.isna(r["difficulty"])
+][:20]  # fmt: skip
+to_check = (use or unchecked_top)[:MAX_DIFFICULTY_CHECKS]
+if c0.button(
+    f"📊 Check difficulty ({len(to_check)})", disabled=not to_check,
+    help="One search per keyword (about 2–3 seconds each). Uses the selected keywords, or the "
+    f"20 most popular unchecked ones. At most {MAX_DIFFICULTY_CHECKS} at a time.",
+):  # fmt: skip
+    lang_of = {r["keyword"]: r["language"] for r in run.keywords}
+    bar = st.progress(0.0, text="Checking who ranks now…")
+    results = asyncio.run(
+        check_difficulty(
+            [(k, lang_of.get(k, "uk")) for k in to_check], cfg.search.searxng_url,
+            progress=lambda d, t: bar.progress(d / t, text=f"Checking who ranks now… {d}/{t}"),
+        )
+    )  # fmt: skip
+    bar.empty()
+    by_kw = {d.keyword: d for d in results}
+    failed = [d for d in results if d.error]
+    rows = []
+    for r in run.keywords:
+        dif = by_kw.get(r["keyword"])
+        if dif is not None and not dif.error:
+            r = {**r, "difficulty": dif.score, "kd_label": dif.label,
+                 "opportunity": opportunity(r["popularity"], dif.score), "kd_strength": dif.strength,
+                 "kd_targeting": dif.targeting, "kd_top": dif.top}  # fmt: skip
+        rows.append(r)
+    with Session(engine()) as s2:
+        db_run = s2.get(KeywordResearch, run.id)
+        if db_run is not None:
+            db_run.keywords = rows
+            s2.add(db_run)
+            s2.commit()
+    if failed:
+        st.warning(
+            f"{len(failed)} keywords couldn't be checked ({failed[0].error}). Try again later."
+        )
+    st.session_state["kw-run"] = run.id
+    st.rerun()
 if c1.button("🔎 Create a search from selected", type="primary", disabled=not use):
     queries = use[:MAX_QUERIES_PER_SEARCH]
     langs_used = list(run.seeds) or [cfg.defaults.language]
@@ -191,7 +278,11 @@ if c1.button("🔎 Create a search from selected", type="primary", disabled=not 
 with c2.popover("📋 Copy as SEO keys", disabled=not use):
     st.caption("Copy (icon at top right) and paste into SEO keys on the Write Article page.")
     st.code("\n".join(use), language=None)
-csv = view.drop(columns=["sources"], errors="ignore").to_csv(index=False).encode("utf-8-sig")
+csv = (
+    view.drop(columns=["sources", "kd_top"], errors="ignore")
+    .to_csv(index=False)
+    .encode("utf-8-sig")
+)
 c3.download_button(
     "⬇️ Download CSV (Excel)", csv, file_name=f"keywords-{run.id}.csv", mime="text/csv",
     on_click="ignore",

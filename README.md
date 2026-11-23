@@ -103,7 +103,8 @@ File names keep Cyrillic (`Як заварити каву` → `001_як-зав�
    - **Popularity** (0–100): how often and how high it appears in suggestions. It is relative; exact monthly volumes need a paid service (Serpstat, Ahrefs, Google Ads Keyword Planner).
    - **Intent**: commercial (lawyer, price, reviews, city), informational (як, строк, зразок, порядок…), navigational (Дія, Резерв+…) or mixed.
    - **Question** flag and a **topic cluster** (keywords grouped by what they add to the seed: «строк», «ціна», «до суду», «після мобілізації»…).
-4. Filter, tick keywords (✓) and: **Create a search from selected** (up to 30 queries, sent as your own queries), **Copy as SEO keys** for the Write Article page, or **Download CSV** for Excel.
+4. **Keyword difficulty** (0–100, *easy / medium / hard / very hard*): press **📊 Check difficulty** for the ticked keywords (or, with nothing ticked, the 20 most popular unchecked ones; at most 30 at a time, about 2–3 seconds each). It looks at who ranks in the top 10 now: official sites (zakon.rada, *.gov.ua, courts), Wikipedia and big media are hard to outrank, legal portals fairly hard, ordinary sites medium, forums and social networks easy; and how many top titles already target the keyword. It's an estimate, not the backlink-based KD of Ahrefs/Serpstat. **Opportunity** = popularity × (100 − difficulty) / 100: sort by it to find popular keywords with weak competition. The **Who ranks now** tab lists the top 10 for each checked keyword.
+5. Filter, tick keywords (✓) and: **Create a search from selected** (up to 30 queries, sent as your own queries), **Copy as SEO keys** for the Write Article page, or **Download CSV** for Excel.
 
 Past runs are kept and can be reopened from the *Research* list.
 
