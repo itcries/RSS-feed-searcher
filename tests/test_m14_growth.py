@@ -364,3 +364,31 @@ async def test_plan_job_writes_and_respects_cost_limit(engine, cfg: AppConfig, m
             got = s.get(PlanItem, item.id)
         assert got is not None and got.status == expect, got.error
     assert written == ["влк строк"]  # the second one hit the $0.50 limit
+
+
+def test_ai_search_prompt_and_checks() -> None:
+    from contentfetch.core.write.seo_check import ai_search_checks
+
+    p = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
+                                          add_sources=False))  # fmt: skip
+    assert "## AI-пошук" in p and "40–60" in p and "самодостатні" in p
+    off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
+                                            add_sources=False, ai_search=False))  # fmt: skip
+    assert "## AI-пошук" not in off
+    good = ("# Аліменти\n\n## Коротко про головне\n- пункт\n\n"
+            "Аліменти на дитину — це обовʼязкові виплати одного з батьків на утримання дитини, "
+            "які суд визначає часткою від доходу або твердою сумою станом на дату рішення.\n\n"
+            "## Скільки становлять аліменти?\n\nРозмір аліментів на одну дитину суд найчастіше "
+            "визначає як чверть доходу платника, але не менше мінімального рівня, встановленого "
+            "законом для дитини відповідного віку.\n\n1. Подайте заяву.\n2. Дочекайтеся рішення.\n")  # fmt: skip
+    by = {c.name: c for c in ai_search_checks(good, "аліменти на дитину")}
+    assert by["AI: answer-first opening (40–80 words, with the key)"].ok
+    assert by["AI: sections start with a direct answer"].ok
+    assert by["AI: question-style headings (40%+)"].ok and by["AI: numbered steps or a table"].ok
+    assert by["AI: freshness («станом на …»)"].ok
+    bad = "# X\n\nЦе дуже важливо.\n\nЦе теж.\n\n## Деталі\n\n- пункт\n"
+    by2 = {c.name: c for c in ai_search_checks(bad, "аліменти")}
+    assert (
+        not by2["AI: self-contained paragraphs"].ok
+        and not by2["AI: sections start with a direct answer"].ok
+    )

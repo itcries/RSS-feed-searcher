@@ -82,6 +82,7 @@ def options_for(
         meta=wr.meta,
         faq=wr.faq,
         examples=wr.examples,
+        ai_search=wr.ai_search,
     )
 
 

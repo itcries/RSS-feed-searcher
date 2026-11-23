@@ -110,6 +110,7 @@ def check_draft(
                   "Додай 2–4 внутрішні посилання на наші сторінки з природними анкорами."))  # fmt: skip
     add(Check("Length 800+ words", words >= 800, f"{words} words", 1,
               "Розшир статтю до щонайменше 800 слів за рахунок корисної конкретики."))  # fmt: skip
+    checks += ai_search_checks(md, keyword)
     long_paras = sum(1 for p in body.split("\n\n") if len(p.split()) > 120)
     add(Check("Short paragraphs", long_paras == 0, f"{long_paras} paragraphs over 120 words", 1,
               "Розбий довгі абзаци на короткі (2–4 речення)."))  # fmt: skip
@@ -124,3 +125,101 @@ def score(checks: list[Check]) -> int:
 def fix_instructions(checks: list[Check]) -> str:
     """Comments for the rewrite flow: one line per failed check."""
     return "\n".join(f"- {c.fix}" for c in checks if not c.ok and c.fix)
+
+
+# --------------------------------------------------------------------------- AI search
+
+_DANGLING = re.compile(
+    r"^(це|цей|ця|ці|він|вона|воно|вони|як зазначено|як уже|у такому разі|в такому разі|"
+    r"таким чином|отже|это|он|она|они|как указано|в таком случае|таким образом)\b",
+    re.I,
+)
+_QWORDS = re.compile(
+    r"^(як|що|чи|коли|скільки|де|чому|який|яка|які|хто|навіщо|куди|"
+    r"как|что|ли|когда|сколько|где|почему|какой|какая|какие|кто|зачем|куда)\b",
+    re.I,
+)
+
+
+def _sections(md: str) -> list[tuple[str, list[str]]]:
+    """(H2 heading, its paragraphs) — paragraphs are blocks split by blank lines."""
+    out: list[tuple[str, list[str]]] = []
+    cur: tuple[str, list[str]] | None = None
+    for block in re.split(r"\n\s*\n", md):
+        b = block.strip()
+        if not b:
+            continue
+        m = re.match(r"^##\s+(.+)$", b.split("\n")[0])
+        if m and not b.startswith("###"):
+            cur = (m.group(1).strip(), [])
+            out.append(cur)
+            rest = "\n".join(b.split("\n")[1:]).strip()
+            if rest:
+                cur[1].append(rest)
+        elif cur is not None:
+            cur[1].append(b)
+    return out
+
+
+def _is_prose(block: str) -> bool:
+    return not re.match(r"^(\s*[-*+]\s|\s*\d+[.)]\s|\||#|>)", block)
+
+
+def ai_search_checks(md: str, keyword: str) -> list[Check]:
+    """Checks for being quoted in AI answers: answer-first, self-contained, question headings."""
+    checks: list[Check] = []
+    sections = _sections(md)
+    content = [(h, ps) for h, ps in sections
+               if not any(t in h.lower() for t in TAKEAWAYS + FAQ)]  # fmt: skip
+    # Opening answer: the first prose paragraph of the article (after H1 / takeaways).
+    paras = [b.strip() for b in re.split(r"\n\s*\n", md) if b.strip()]
+    opening = next((p for p in paras if _is_prose(p) and not p.startswith("#")), "")
+    ow = len(opening.split())
+    checks.append(Check(
+        "AI: answer-first opening (40–80 words, with the key)",
+        15 <= ow <= 90 and _has_key(opening, keyword, 0.6), f"{ow} words", 2,
+        "Зроби перший абзац прямою відповіддю на головний запит (40–60 слів) з головним "
+        "ключем: визначення або «так/ні, якщо…» з нормою закону.",
+    ))  # fmt: skip
+    if content:
+        good = 0
+        for _, ps in content:
+            first = next((p for p in ps if p.strip()), "")
+            if first and _is_prose(first) and 15 <= len(first.split()) <= 90:
+                good += 1
+        share = good / len(content)
+        checks.append(Check(
+            "AI: sections start with a direct answer", share >= 0.7,
+            f"{good} of {len(content)} H2 sections", 2,
+            "Почни кожен розділ H2 абзацом-відповіддю на 40–60 слів, який сам по собі "
+            "відповідає на питання з підзаголовка; деталі — після нього.",
+        ))  # fmt: skip
+    dangling = [p for p in paras if _is_prose(p) and _DANGLING.match(p)]
+    checks.append(Check(
+        "AI: self-contained paragraphs", len(dangling) <= 1,
+        f"{len(dangling)} paragraphs start with «це/він/отже…»", 1,
+        "Перепиши початки абзаців, що починаються з «це», «він», «отже», «як зазначено» "
+        "тощо: назви предмет повністю, щоб абзац був зрозумілий окремо.",
+    ))  # fmt: skip
+    heads = [m.group(1).strip() for m in re.finditer(r"^#{2,3}\s+(.+)$", md, re.M)]
+    heads = [h for h in heads if not any(t in h.lower() for t in TAKEAWAYS + FAQ)]
+    qs = [h for h in heads if h.endswith("?") or _QWORDS.match(h)]
+    checks.append(Check(
+        "AI: question-style headings (40%+)", bool(heads) and len(qs) >= 0.4 * len(heads),
+        f"{len(qs)} of {len(heads)}", 1,
+        "Сформулюй більше підзаголовків як питання, які люди ставлять у пошуку чи чаті "
+        "(«Чи можна…», «Скільки триває…», «Що робити, якщо…»).",
+    ))  # fmt: skip
+    has_steps = bool(re.search(r"^\s*1[.)]\s", md, re.M))
+    has_table = bool(re.search(r"^\|?\s*:?-{3,}", md, re.M))
+    checks.append(Check(
+        "AI: numbered steps or a table", has_steps or has_table,
+        ", ".join(x for x, y in (("steps", has_steps), ("table", has_table)) if y) or "none", 1,
+        "Оформи процедуру нумерованими кроками (дія, хто/де, строк) або порівняння — таблицею.",
+    ))  # fmt: skip
+    fresh = bool(re.search(r"станом на|оновлено|по состоянию на|обновлено", md, re.I))
+    checks.append(Check(
+        "AI: freshness («станом на …»)", fresh, "", 1,
+        "Додай «станом на [дата]» там, де правила, строки чи суми можуть змінитися.",
+    ))  # fmt: skip
+    return checks

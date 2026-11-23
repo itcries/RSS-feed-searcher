@@ -359,6 +359,11 @@ with tabs[6]:
     c1, c2 = st.columns(2)
     wr.meta = c1.checkbox("Meta title and description before each article", wr.meta)
     wr.faq = c2.checkbox("«Часті питання» (FAQ) block at the end", wr.faq)
+    wr.ai_search = st.checkbox(
+        "Write for AI search too (Google AI Overviews, ChatGPT, Perplexity): answer-first "
+        "sections, self-contained paragraphs, question headings",
+        wr.ai_search,
+    )
     wr.examples = st.checkbox(
         "Include the «topic & intent» and «form» rules in the prompt (tables, bold, openers…)",
         wr.examples,

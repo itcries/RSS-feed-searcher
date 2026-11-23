@@ -217,7 +217,7 @@ def _new_article(search: Search, sid: int) -> None:
                 internal_links=links,
                 company=Company(about=about, strengths=strengths, author=author, cases=cases,
                                 style_sample=style_sample),
-                meta=wr.meta, faq=wr.faq, examples=wr.examples,
+                meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
             )
         )  # fmt: skip
         st.session_state[key] = {

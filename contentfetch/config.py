@@ -215,6 +215,7 @@ class WriterConfig(BaseModel):
     meta: bool = True  # Meta title / description before the article
     faq: bool = True  # "Часті питання" block
     examples: bool = True  # "topic & intent" and "form" rules in the prompt
+    ai_search: bool = True  # rules for being cited in AI Overviews / ChatGPT / Perplexity
 
 
 class SiteConfig(BaseModel):
