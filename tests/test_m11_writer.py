@@ -370,3 +370,20 @@ def test_cache_only_with_research() -> None:
     list(ArticleStream(res, model="claude-sonnet-5-5", effort="low", max_tokens=2000,
                        system="S", user="U", research=True))  # fmt: skip
     assert res.calls[0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_revision_prompt_and_message() -> None:
+    from contentfetch.core.write.prompts import build_revision_message, build_revision_prompt
+
+    p = build_revision_prompt("uk")
+    assert "Перепиши статтю українською" in p and "«Коротко про головне»" in p
+    assert "Виконай усі коментарі" in p and "без конкретних цифр" in p and "Meta title" in p
+    p_src = build_revision_prompt("ru", meta=False, with_sources=True)
+    assert "з джерел нижче" in p_src and "Meta title" not in p_src
+    m = build_revision_message("# Стаття\n\nТекст", "Скороти вступ")
+    assert "<article>" in m and "<comments>\nСкороти вступ\n</comments>" in m
+    assert "<sources>" not in m
+    brief = build_brief("кава", [_src(1, TEXT_A, [])])
+    m2 = build_revision_message("# Стаття", "Додай факти", brief, 1500)
+    assert "<sources>" in m2 and "Напиши статтю." not in m2
+    assert m2.rstrip().endswith("Перепиши статтю відповідно до коментарів.")

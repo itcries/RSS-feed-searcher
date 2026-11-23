@@ -270,3 +270,49 @@ def build_user_message(brief: Brief, max_words_per_source: int = 0) -> str:
         parts += [f"<source {attrs}>", shorten(s.markdown, max_words_per_source), "</source>"]
     parts += ["</sources>", "", "Напиши статтю."]
     return "\n".join(parts)
+
+
+def build_revision_prompt(language: str, meta: bool = True, with_sources: bool = False) -> str:
+    """System prompt for rewriting a draft according to the client's comments."""
+    lang_name, lang_rules, takeaways, _ = LANGUAGES.get(
+        language, (language, "", "Key takeaways", "Sources")
+    )
+    rules = [
+        "Виконай усі коментарі клієнта. Якщо коментар стосується конкретного місця — зміни "
+        "саме його; якщо загальний (тон, обсяг, структура) — застосуй до всієї статті.",
+        "Усе, що коментарі не просять змінити, збережи: структуру, блок "
+        f"«{takeaways}», заголовки, SEO-ключі, факти, посилання на норми, заклик до дії.",
+        "Не вигадуй нових фактів, цифр, дат, норм, кейсів, клієнтів чи номерів справ"
+        + (
+            " — бери їх лише зі статті або з джерел нижче."
+            if with_sources
+            else " — бери їх лише зі статті. Якщо коментар просить додати факт, якого немає в "
+            "статті, сформулюй це загально, без конкретних цифр і реквізитів."
+        ),
+        "Не копіюй дослівно речення з джерел." if with_sources else "",
+        lang_rules,
+        "Без води і кліше; короткі абзаци; активний стан.",
+    ]
+    fmt = (
+        "Meta title, Meta description (онови, якщо змінився зміст), потім стаття"
+        if meta
+        else "Стаття"
+    )
+    return (
+        f"Ти — досвідчений редактор. Перепиши статтю {lang_name} відповідно до коментарів "
+        "клієнта.\n\n## Правила\n"
+        + "\n".join(f"- {r}" for r in rules if r)
+        + f"\n\n## Формат відповіді\n- {fmt} в Markdown: один H1 (# …), H2/H3.\n"
+        "- Виведи лише нову версію статті — без пояснень, що змінено, і без коментарів.\n"
+    )
+
+
+def build_revision_message(article: str, comments: str, brief: Brief | None = None,
+                           max_words_per_source: int = 0) -> str:  # fmt: skip
+    parts: list[str] = []
+    if brief is not None:
+        parts += [build_user_message(brief, max_words_per_source).rsplit("\n\n", 1)[0], ""]
+    parts += ["<article>", article.strip(), "</article>", "",
+              "<comments>", comments.strip(), "</comments>", "",
+              "Перепиши статтю відповідно до коментарів."]  # fmt: skip
+    return "\n".join(parts)

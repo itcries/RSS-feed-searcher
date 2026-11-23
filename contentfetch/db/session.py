@@ -53,6 +53,8 @@ _ADDED_COLUMNS = [
     ("draft", "found_pages", "JSON DEFAULT '[]'"),
     ("draft", "meta_title", "VARCHAR NOT NULL DEFAULT ''"),
     ("draft", "meta_description", "VARCHAR NOT NULL DEFAULT ''"),
+    ("draft", "revision_of", "INTEGER"),
+    ("draft", "comments", "TEXT DEFAULT ''"),
 ]
 
 

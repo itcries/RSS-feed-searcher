@@ -216,3 +216,5 @@ class Draft(SQLModel, table=True):
     found_pages: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSON))
     meta_title: str = ""
     meta_description: str = ""
+    revision_of: int | None = None  # draft this version was rewritten from
+    comments: str = Field(default="", sa_column=Column(Text))  # the client's comments

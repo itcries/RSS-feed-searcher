@@ -30,6 +30,8 @@ from contentfetch.core.write.drafts import (
 from contentfetch.core.write.prompts import (
     Company,
     PromptOptions,
+    build_revision_message,
+    build_revision_prompt,
     build_system_prompt,
     build_user_message,
 )
@@ -318,6 +320,78 @@ def _new_article(search: Search, sid: int) -> None:
 with tab_new:
     _new_article(search, sid)
 
+
+def _rewrite_box(d: Draft, search: Search, sid: int) -> None:
+    """Comments → Claude rewrites the draft → saved as a new version (the old one stays)."""
+    assert d.id is not None
+    with st.form(key=f"rewrite-form-{d.id}"):
+        comments = st.text_area(
+            "Your comments", height=160,
+            placeholder="напр.: Скороти вступ до 2 речень. У розділі про строки додай таблицю. "
+            "Тон більш простий, звертайся на «ви». Прибери абзац про штрафи ТЦК.",
+        )  # fmt: skip
+        with_sources = st.checkbox(
+            "Give Claude the sources again (only if your comments ask for new facts; costs more)"
+        )
+        go = st.form_submit_button("✍️ Rewrite with Claude", type="primary", disabled=not api_key)
+    if not go:
+        st.caption("The new version is saved as a separate draft; this one is kept.")
+        return
+    if not comments.strip():
+        st.warning("Write at least one comment.")
+        return
+    assert api_key
+    sources = article_sources(engine(), d.source_ids)
+    brief = build_brief(d.keyword, sources) if with_sources else None
+    article = (
+        f"Meta title: {d.meta_title}\nMeta description: {d.meta_description}\n\n{d.markdown}"
+        if d.meta_title or d.meta_description
+        else d.markdown
+    )
+    stream = ArticleStream(
+        make_client(api_key), model=cfg.writer.model, effort=cfg.writer.effort,
+        max_tokens=cfg.writer.max_tokens,
+        system=build_revision_prompt(d.language, cfg.writer.meta, with_sources),
+        user=build_revision_message(article, comments, brief, cfg.writer.max_words_per_source),
+    )  # fmt: skip
+    st.info("Claude is rewriting the article. This usually takes 1–2 minutes.")
+    try:
+        with st.container(border=True):
+            st.write_stream(stream)
+    except WriterError as e:
+        st.error(str(e))
+        return
+    result = stream.result
+    if result is None or not result.text:
+        st.error("Claude returned no text. Try again.")
+        return
+    new = save_draft(
+        engine(), cfg, search,
+        Draft(
+            search_id=sid, keyword=d.keyword, language=d.language, template=d.template,
+            notes=d.notes, angle=d.angle, model=result.model, source_ids=d.source_ids,
+            markdown=result.text, input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens, cost_usd=result.cost_usd,
+            revision_of=d.id, comments=comments,
+        ),
+        sources,
+    )  # fmt: skip
+    o = new.originality
+    st.success(
+        f"New version saved as {Path(new.path or '').name} · cost ${result.cost_usd:.2f} · "
+        f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%)"
+    )
+    md_path = Path(new.path or "")
+    if md_path.with_suffix(".docx").exists():
+        st.download_button(
+            "⬇️ Download .docx", md_path.with_suffix(".docx").read_bytes(),
+            file_name=md_path.with_suffix(".docx").name, on_click="ignore", type="primary",
+            key=f"dl-new-{new.id}",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )  # fmt: skip
+    st.caption("Reload the page to see the new version at the top of the Drafts list.")
+
+
 # --------------------------------------------------------------------------- drafts
 with tab_drafts:
     if not drafts:
@@ -325,8 +399,9 @@ with tab_drafts:
     for d in drafts:
         o = d.originality or {}
         label = (
-            f"{d.title or d.keyword} · {d.language} · {d.created_at.astimezone():%Y-%m-%d %H:%M} · "
+            f"#{d.id} · {d.title or d.keyword} · {d.language} · {d.created_at.astimezone():%Y-%m-%d %H:%M} · "
             f"{VERDICT.get(str(o.get('verdict')), '?').split(':')[0]}"
+            + (f" · rewrite of #{d.revision_of}" if d.revision_of else "")
         )
         with st.expander(label):
             st.caption(
@@ -367,7 +442,9 @@ with tab_drafts:
                 st.markdown("**Phrases repeated word for word from sources:**")
                 for p in passages:
                     st.markdown(f"> {p}")
-            view, edit = st.tabs(["Preview", "Edit"])
+            view, edit, redo = st.tabs(["Preview", "Edit", "✍️ Rewrite with my comments"])
+            with redo:
+                _rewrite_box(d, search, sid)
             with view:
                 st.markdown(d.markdown)
             with edit:

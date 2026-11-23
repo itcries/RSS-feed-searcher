@@ -121,3 +121,8 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **SEO:** main keyword in H1, first 100 words and 1–2 H2s; extra SEO keys (prefilled from secondary keywords and own queries, editable) 1–2 times each; Meta title (≤ 60) and Meta description (≤ 155) before the article, parsed into the draft (`meta_title`, `meta_description`), front matter and the top of the .docx. FAQ block and meta can be turned off in Settings.
 - **Company:** default «Моє Право» description (military law: ВЛК, ТЦК, mobilisation, deferments, discharge, court appeals) for a short call to action. **Author** and **our cases** are empty until the user fills them; without cases the prompt forbids "from our practice" claims, so E-E-A-T experience is never invented.
 - Examples: our cases first, then examples and court decisions from the sources, then hypothetical examples clearly marked as such.
+
+## Rewrite with comments (user request)
+- Each draft has a "Rewrite with my comments" tab. Claude gets the draft (with its meta lines) and the comments; the rules: apply every comment, keep everything else (structure, key takeaways, keys, facts, norms, call to action), no new facts/numbers/cases unless they come from the article or (optionally) the sources.
+- The result is a **new draft** (`revision_of`, `comments` stored) with its own files; the original is never overwritten, so a bad rewrite costs nothing but the call.
+- Sources are not sent by default (the draft alone is ~3–5k tokens); a checkbox sends the brief and sources again for comments that ask for new facts.
