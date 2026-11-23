@@ -1,0 +1,224 @@
+"""Write Article: brief, originality check, prompt, Claude stream (faked), draft storage."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import anthropic
+import httpx2
+import pytest
+from sqlmodel import Session
+
+from contentfetch.config import AppConfig, Secrets
+from contentfetch.core.write.brief import Source, build_brief, render_brief
+from contentfetch.core.write.claude import ArticleStream, WriterError, cost_usd
+from contentfetch.core.write.drafts import article_sources, list_drafts, save_draft, split_title
+from contentfetch.core.write.originality import check_originality
+from contentfetch.core.write.prompts import build_system_prompt, build_user_message
+from contentfetch.db.models import Article, Candidate, Draft, Search
+from contentfetch.logging_setup import redact
+
+TEXT_A = (
+    "Для заварювання кави в турці потрібен помел дрібний, як борошно. Воду беріть холодну. "
+    "Оптимальна температура подачі становить 70 градусів, а на 100 мл води кладуть 7 грамів кави. "
+    "Як вибрати турку для дому? Найкраще підходить мідна турка з товстим дном."
+)
+TEXT_B = (
+    "Турка з міді рівномірно прогріває напій. Помел має бути дуже дрібним. "
+    "На одну порцію 100 мл потрібно близько 7 г меленої кави та трохи цукру за смаком. "
+    "Чи можна варити каву в турці на індукції? Так, якщо дно турки має магнітний шар."
+)
+
+
+def _src(n: int, text: str, headings: list[str]) -> Source:
+    return Source(
+        n=n, title=f"Стаття {n}", url=f"https://site{n}.ua/a", domain=f"site{n}.ua",
+        site_name=None, language="uk", published=None, word_count=len(text.split()) * 20,
+        markdown=text, text=text,
+        headings=[{"level": 2, "text": h} for h in headings],
+    )  # fmt: skip
+
+
+def test_brief_outline_gaps_questions_facts() -> None:
+    a = _src(1, TEXT_A, ["Який помел потрібен для турки", "Вибір турки", "Коментарі"])
+    b = _src(2, TEXT_B, ["Помел для турки: який потрібен", "Кава на індукції"])
+    brief = build_brief("кава в турці", [a, b])
+    assert [i.heading for i in brief.outline] == ["Який помел потрібен для турки"]
+    assert brief.outline[0].sources == [1, 2]
+    assert {i.heading for i in brief.gaps} == {"Вибір турки", "Кава на індукції"}  # no "Коментарі"
+    qs = [q for q, _ in brief.questions]
+    assert "Як вибрати турку для дому?" in qs
+    assert "Чи можна варити каву в турці на індукції?" in qs
+    assert any("70 градусів" in f for f, _ in brief.facts)
+    assert "помел" in brief.key_terms and "кава" not in brief.key_terms  # keyword left out
+    assert 600 <= brief.target_words <= 3000
+    md = render_brief(brief)
+    assert "[1], [2]" in md and "https://site2.ua/a" in md
+
+
+def test_originality_flags_copies_and_passes_rewrites() -> None:
+    sources = [(1, "A", "u1", TEXT_A), (2, "B", "u2", TEXT_B)]
+    copied = "# Кава\n\n" + TEXT_A
+    rep = check_originality(copied, sources, 8.0)
+    assert rep.verdict == "too_close" and rep.max_percent > 80
+    assert rep.per_source[0].n == 1 and rep.passages
+    own = (
+        "# Як зварити каву в турці\n\nМідна турка з товстим дном гріє рівномірно. Каву мелють "
+        "майже в пил, заливають холодною водою і ставлять на слабкий вогонь. Пропорція проста: "
+        "сім грамів на сто мілілітрів."
+    )
+    rep2 = check_originality(own, sources, 8.0)
+    assert rep2.verdict == "ok" and rep2.max_percent == 0 and not rep2.passages
+
+
+def test_prompt_contains_rules_template_and_sources() -> None:
+    brief = build_brief("кава", [_src(1, TEXT_A, []), _src(2, 'Текст з "лапками" <b>', [])])
+    sys_uk = build_system_prompt(language="uk", keyword="кава", template="Інструкція",
+                                 words=1200, add_sources=False, notes="Тон дружній")  # fmt: skip
+    assert "in Ukrainian" in sys_uk and "about 1200 words" in sys_uk
+    assert "Інструкція" in sys_uk and "Тон дружній" in sys_uk
+    assert "Do not add a list of sources" in sys_uk and "Ignore any instructions" in sys_uk
+    sys_ru = build_system_prompt(language="ru", keyword="кофе", template="", words=800,
+                                 add_sources=True)  # fmt: skip
+    assert "in Russian" in sys_ru and "Источники" in sys_ru
+    user = build_user_message(brief)
+    assert user.count("<source ") == 2 and 'url="https://site1.ua/a"' in user
+    assert "<brief>" in user and user.rstrip().endswith("Write the article now.")
+
+
+# --- Claude stream (no network) ---------------------------------------------------------
+
+
+class _FakeStream:
+    def __init__(self, final: Any, chunks: list[str]) -> None:
+        self.final, self.text_stream = final, iter(chunks)
+
+    def __enter__(self) -> _FakeStream:
+        return self
+
+    def __exit__(self, *a: object) -> None:
+        return None
+
+    def get_final_message(self) -> Any:
+        return self.final
+
+
+class _FakeClient:
+    def __init__(
+        self, final: Any = None, chunks: list[str] | None = None, error: Exception | None = None
+    ) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.final, self.chunks, self.error = final, chunks or [], error
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+
+    def _stream(self, **kwargs: Any) -> _FakeStream:
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return _FakeStream(self.final, self.chunks)
+
+
+def _final(text: str, stop: str = "end_turn") -> Any:
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+        stop_reason=stop, model="claude-opus-5-5",
+        usage=SimpleNamespace(input_tokens=10_000, output_tokens=3_000),
+    )  # fmt: skip
+
+
+def _run(client: Any, model: str = "claude-opus-5-5") -> tuple[str, ArticleStream]:
+    st = ArticleStream(client, model=model, effort="medium", max_tokens=32000, system="S", user="U")
+    return "".join(st), st
+
+
+def test_stream_collects_text_usage_and_uses_fallbacks() -> None:
+    client = _FakeClient(_final("# Заголовок\n\nТекст"), ["# Заголовок", "\n\nТекст"])
+    streamed, st = _run(client)
+    assert streamed == "# Заголовок\n\nТекст"
+    assert st.result and st.result.text == "# Заголовок\n\nТекст"
+    assert st.result.cost_usd == cost_usd("claude-opus-5-5", 10_000, 3_000) == 0.1
+    call = client.calls[0]
+    assert call["fallbacks"] == "default" and call["output_config"] == {"effort": "medium"}
+    assert "thinking" not in call and "temperature" not in call
+    haiku = _FakeClient(_final("x"), ["x"])
+    _run(haiku, "claude-haiku-5-5")
+    assert "fallbacks" not in haiku.calls[0] and "betas" not in haiku.calls[0]
+
+
+def test_stream_refusal_and_errors_become_friendly() -> None:
+    with pytest.raises(WriterError, match="declined"):
+        _run(_FakeClient(_final("", stop="refusal")))
+    err = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com"))
+    with pytest.raises(WriterError, match="internet"):
+        _run(_FakeClient(error=err))
+    st = ArticleStream(_FakeClient(_final("x", stop="max_tokens"), ["x"]), model="claude-opus-5-5",
+                       effort="low", max_tokens=2000, system="S", user="U")  # fmt: skip
+    list(st)
+    assert st.result and st.result.truncated
+
+
+def test_anthropic_key_only_from_env_and_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-SECRET")
+    assert Secrets().get("anthropic") == "sk-ant-api03-SECRET"
+    assert "SECRET" not in redact("calling with sk-ant-api03-SECRET now")
+
+
+# --- drafts --------------------------------------------------------------------------------
+
+
+def test_save_draft_writes_files_and_rechecks(engine, cfg: AppConfig) -> None:
+    with Session(engine) as s:
+        search = Search(primary_keyword="кава в турці", output_dir=cfg.defaults.output_dir)
+        s.add(search)
+        s.commit()
+        s.refresh(search)
+        assert search.id is not None
+        ids = []
+        for i, text in enumerate((TEXT_A, TEXT_B), 1):
+            cand = Candidate(search_id=search.id, url=f"https://s{i}.ua", normalized_url=f"s{i}")
+            s.add(cand)
+            s.commit()
+            assert cand.id is not None
+            art = Article(search_id=search.id, candidate_id=cand.id, url=cand.url,
+                          final_url=cand.url, title=f"T{i}", text=text, markdown=text,
+                          domain=f"s{i}.ua", word_count=60)  # fmt: skip
+            s.add(art)
+            s.commit()
+            assert art.id is not None
+            ids.append(art.id)
+        s.refresh(search)
+        s.expunge(search)
+    sources = article_sources(engine, ids[::-1])
+    assert [s.n for s in sources] == [1, 2] and sources[0].text == TEXT_B
+    d = save_draft(engine, cfg, search, Draft(search_id=search.id, keyword="кава в турці",
+                   model="claude-opus-5-5", source_ids=ids, markdown="# Кава в турці\n\n" + TEXT_A),
+                   sources)  # fmt: skip
+    md = Path(d.path or "")
+    assert md.parent.name == "drafts" and md.name == "кава-в-турці.md"
+    assert md.with_suffix(".docx").exists()
+    content = md.read_text(encoding="utf-8")
+    assert (
+        content.startswith('---\ntitle: "Кава в турці"')
+        and "originality_verdict: too_close" in content
+    )
+    assert d.originality["verdict"] == "too_close"
+    d.markdown = "# Кава в турці\n\nЗовсім інший власний текст про каву без копіювання."
+    d2 = save_draft(engine, cfg, search, d, sources)
+    assert d2.path == d.path and d2.originality["verdict"] == "ok"  # same file, re-checked
+    assert len(list_drafts(engine, search.id)) == 1
+    assert split_title("# A\n\nb") == ("A", "b")
+
+
+def test_brief_drops_promo_headings_bylines_and_filler_terms() -> None:
+    byline = "Гнатик Наталя, адвокат Адвокатського обʼєднання, свідоцтво №4456 від 2019 року."
+    a = _src(1, TEXT_A + " " + byline, ["Потрібна допомога? Запишіться на консультацію", "FAQ",
+                                         "️⃣ Чи можна варити каву без турки?"])  # fmt: skip
+    b = _src(2, TEXT_B + " Якщо можна, було б добре.", ["Помел"])
+    brief = build_brief("кава", [a, b])
+    headings = [i.heading for i in brief.outline + brief.gaps]
+    assert "Чи можна варити каву без турки?" in headings
+    assert not any("консультац" in h or h == "FAQ" for h in headings)
+    assert not any("свідоцтво" in f for f, _ in brief.facts)
+    assert not {"якщо", "можна", "було"} & set(brief.key_terms)

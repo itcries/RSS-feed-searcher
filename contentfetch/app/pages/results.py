@@ -107,7 +107,7 @@ with tab_articles:
         edited = st.data_editor(
             df,
             key=f"editor-{sid}",
-            use_container_width=True,
+            width="stretch",
             height=min(560, 38 + 35 * max(1, len(df))),
             disabled=[c for c in df.columns if c != "save"],
             column_config={
@@ -140,14 +140,14 @@ with tab_articles:
             f"💾 Save selected ({len(to_save)})",
             type="primary",
             disabled=not to_save or busy is not None,
-            use_container_width=True,
+            width="stretch",
         ):
             persist_selection()
             enqueue(engine(), sid, JobKind.SAVE, {"article_ids": [int(i) for i in to_save]})
             st.toast(f"Saving {len(to_save)} articles…")
             st.rerun()
         top_n = b2.number_input("Top N", 1, 500, search.max_articles, label_visibility="collapsed")
-        if b3.button(f"Select top {top_n}", use_container_width=True):
+        if b3.button(f"Select top {top_n}", width="stretch"):
             with Session(engine()) as s:
                 for a in s.exec(select(Article).where(Article.search_id == sid)):
                     if not a.saved and a.duplicate_of is None:
@@ -156,7 +156,7 @@ with tab_articles:
                 s.commit()
             st.session_state.pop(f"editor-{sid}", None)
             st.rerun()
-        if b4.button("Clear selection", use_container_width=True):
+        if b4.button("Clear selection", width="stretch"):
             with Session(engine()) as s:
                 for a in s.exec(
                     select(Article).where(Article.search_id == sid, col(Article.saved).is_(False))
@@ -193,7 +193,7 @@ with tab_articles:
                 with st.container(height=620, border=True):
                     st.markdown(a.markdown)
             with right:
-                st.link_button("Open original ↗", a.final_url, use_container_width=True)
+                st.link_button("Open original ↗", a.final_url, width="stretch")
                 meta = {
                     "Site": a.site_name or a.domain,
                     "Author": a.author or "-",
@@ -234,7 +234,7 @@ with tab_skipped:
                 [{"stage": k[0], "reason": k[1], "pages": n} for k, n in groups.most_common()]
             ),
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
         st.dataframe(
             pd.DataFrame(
@@ -244,7 +244,7 @@ with tab_skipped:
                 ]
             ),
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             column_config={"url": st.column_config.LinkColumn("URL")},
         )
 

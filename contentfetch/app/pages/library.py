@@ -105,7 +105,7 @@ with tab_searches:
                 for x in searches
             ]
         )
-        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.dataframe(df, hide_index=True, width="stretch")
         with_folder = [x for x in searches if x.folder_path]
         if with_folder:
             pick = st.selectbox(

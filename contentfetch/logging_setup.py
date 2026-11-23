@@ -13,6 +13,7 @@ from contentfetch.config import AppConfig
 _SECRET_PATTERNS = [
     re.compile(r"(api_key|apikey|token|key|authorization|x-subscription-token)=([^&\s\"']+)", re.I),
     re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.I),
+    re.compile(r"sk-ant-[A-Za-z0-9_\-]+"),
 ]
 _configured = False
 
@@ -20,7 +21,8 @@ _configured = False
 def redact(text: str) -> str:
     """Mask anything that looks like a credential in a log message."""
     text = _SECRET_PATTERNS[0].sub(lambda m: f"{m.group(1)}=***", text)
-    return _SECRET_PATTERNS[1].sub(lambda m: f"{m.group(1)}***", text)
+    text = _SECRET_PATTERNS[1].sub(lambda m: f"{m.group(1)}***", text)
+    return _SECRET_PATTERNS[2].sub("sk-ant-***", text)
 
 
 class JsonFormatter(logging.Formatter):
@@ -60,7 +62,7 @@ def setup_logging(cfg: AppConfig) -> None:
     # Third-party libraries are chatty and may log full URLs with keys.
     for noisy in (
         "httpx", "httpx2", "httpcore", "trafilatura", "htmldate", "urllib3", "filelock",
-        "huggingface_hub", "sentence_transformers", "readability",
+        "huggingface_hub", "sentence_transformers", "readability", "anthropic",
     ):  # fmt: skip
         logging.getLogger(noisy).setLevel(logging.WARNING)
     _configured = True

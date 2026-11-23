@@ -188,3 +188,25 @@ class Job(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class Draft(SQLModel, table=True):
+    """A new article written by Claude from several gathered articles (Write page)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    search_id: int = Field(foreign_key="search.id", index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+    title: str = ""
+    keyword: str = ""
+    language: str = "uk"
+    template: str = ""
+    notes: str = Field(default="", sa_column=Column(Text))
+    model: str = ""
+    source_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
+    markdown: str = Field(default="", sa_column=Column(Text))
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    originality: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    path: str | None = None  # the .md file in <search folder>/drafts/

@@ -16,6 +16,7 @@ from contentfetch.config import (
     ALL_FORMATS,
     ENV_PATH,
     FORMAT_LABELS,
+    PromptTemplate,
     config_path,
     get_config,
     get_secrets,
@@ -27,6 +28,7 @@ from contentfetch.core.extract.pdf import pdf_available
 from contentfetch.core.fetch.browser import playwright_available
 from contentfetch.core.rank.embeddings import embeddings_installed
 from contentfetch.core.urls import parse_domain_list
+from contentfetch.core.write.claude import MODELS
 
 st.title("⚙️ Settings")
 st.caption(f"Saved to `{config_path()}`. API keys are saved only to `{ENV_PATH}`.")
@@ -42,6 +44,7 @@ tabs = st.tabs(
         "Fetching",
         "Ranking & domains",
         "Languages",
+        "Writing (Claude)",
         "Maintenance",
     ]
 )
@@ -257,7 +260,7 @@ with tabs[5]:
          for k, v in cfg.languages.items()]
     )  # fmt: skip
     edited = st.data_editor(
-        lang_df, num_rows="dynamic", hide_index=True, use_container_width=True,
+        lang_df, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
             "code": st.column_config.TextColumn("Code (ISO 639-1)", max_chars=5, required=True),
             "name": st.column_config.TextColumn("Name", required=True),
@@ -277,8 +280,71 @@ with tabs[5]:
         cfg.languages = langs_new
         cfg.query_templates = templates_new
 
-# --------------------------------------------------------------------------- maintenance
+# --------------------------------------------------------------------------- writing
 with tabs[6]:
+    st.write(
+        "The **Write Article** page sends the articles you pick to the Claude API, which writes "
+        "one new article from them. Get a key at "
+        "[console.anthropic.com](https://console.anthropic.com/settings/keys) (pay per use; "
+        "add credits under Billing and set a monthly limit there). The key is saved only to "
+        "`.env`."
+    )
+    has = bool(secrets.get("anthropic"))
+    c1, c2, c3 = st.columns([3, 1, 1])
+    new_key = c1.text_input(
+        f"Claude API key {'(set ✓)' if has else '(not set)'}", type="password",
+        key="key-anthropic", placeholder="sk-ant-… (paste to replace)" if has else "sk-ant-…",
+    )  # fmt: skip
+    if c2.button("Save key", key="save-anthropic", disabled=not new_key.strip()):
+        write_env_key("anthropic_api_key", new_key.strip())
+        st.toast("Claude API key saved to .env")
+        st.rerun()
+    if has and c3.button("Remove", key="rm-anthropic"):
+        write_env_key("anthropic_api_key", "")
+        st.rerun()
+
+    wr = cfg.writer
+    model_ids = list(MODELS)
+    if wr.model not in model_ids:
+        model_ids.append(wr.model)
+    c1, c2 = st.columns(2)
+    wr.model = c1.selectbox(
+        "Model", model_ids, index=model_ids.index(wr.model),
+        format_func=lambda m: f"{MODELS[m][0]} · ${MODELS[m][1]:g} / ${MODELS[m][2]:g} per 1M tokens"
+        if m in MODELS else m,
+    )  # fmt: skip
+    efforts: list[Any] = ["low", "medium", "high", "xhigh", "max"]
+    wr.effort = c2.select_slider(
+        "Effort (more = more careful, slower, costs more)", efforts, value=wr.effort,
+    )  # fmt: skip
+    c1, c2, c3 = st.columns(3)
+    wr.max_sources = c1.number_input("Max sources per article", 1, 30, wr.max_sources)
+    wr.max_overlap_percent = c2.number_input(
+        "Originality limit: max % of 8-word phrases shared with one source", 0.0, 100.0,
+        float(wr.max_overlap_percent), step=1.0,
+    )  # fmt: skip
+    wr.max_tokens = c3.number_input("Max output tokens", 2000, 128000, wr.max_tokens, step=1000)
+    st.markdown("**Prompt templates** (article types offered on the Write page)")
+    tpl_df = pd.DataFrame([{"name": t.name, "instructions": t.instructions} for t in wr.templates])
+    tpl_edited = st.data_editor(
+        tpl_df, num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "name": st.column_config.TextColumn("Name", required=True),
+            "instructions": st.column_config.TextColumn("Instructions for Claude", width="large"),
+        },
+    )  # fmt: skip
+    new_tpls = [
+        PromptTemplate(
+            name=str(r["name"]).strip(), instructions=str(r.get("instructions") or "").strip()
+        )
+        for _, r in tpl_edited.iterrows()
+        if str(r.get("name") or "").strip() and str(r.get("name")) != "nan"
+    ]
+    if new_tpls:
+        wr.templates = new_tpls
+
+# --------------------------------------------------------------------------- maintenance
+with tabs[7]:
     with engine().connect() as conn:
         n, size = conn.execute(
             text("SELECT count(*), coalesce(sum(length(body)), 0) FROM pagecache")

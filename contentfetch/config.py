@@ -127,6 +127,64 @@ class SaveConfig(BaseModel):
     download_images: bool = False
 
 
+class PromptTemplate(BaseModel):
+    """A reusable writing instruction for the Claude writer (Write page)."""
+
+    name: str
+    instructions: str
+
+
+def _default_templates() -> list[PromptTemplate]:
+    return [
+        PromptTemplate(
+            name="SEO-стаття",
+            instructions=(
+                "Повноцінна SEO-стаття для сайту. Вступ (2–3 речення) одразу відповідає на "
+                "головне питання читача. Далі логічні розділи з підзаголовками H2/H3, де "
+                "доречно — списки й короткий підсумок. Природно вживай ключову фразу в "
+                "заголовку, вступі та кількох підзаголовках, без переспаму. Наприкінці — "
+                "блок «Часті питання» з 3–5 питаннями й короткими відповідями."
+            ),
+        ),
+        PromptTemplate(
+            name="Інструкція (як зробити)",
+            instructions=(
+                "Практична покрокова інструкція. Коротко: що знадобиться. Далі нумеровані "
+                "кроки з поясненням, чому саме так. Окремий розділ із типовими помилками "
+                "та порадами. Без води, конкретні цифри (час, кількість, температура), "
+                "якщо вони є в джерелах."
+            ),
+        ),
+        PromptTemplate(
+            name="Огляд і порівняння",
+            instructions=(
+                "Огляд-порівняння варіантів, про які пишуть джерела. Критерії вибору, "
+                "плюси й мінуси кожного варіанта, порівняльна таблиця в Markdown, висновок: "
+                "що кому підійде. Не вигадуй ціни чи характеристики, яких немає в джерелах."
+            ),
+        ),
+        PromptTemplate(
+            name="Коротка новина",
+            instructions=(
+                "Стислий новинний матеріал на 300–500 слів: що сталося, коли, хто, чому "
+                "це важливо, що буде далі. Перший абзац містить головне. Нейтральний тон."
+            ),
+        ),
+    ]
+
+
+class WriterConfig(BaseModel):
+    """Claude API writer: turns several gathered articles into one new article."""
+
+    model: str = "claude-opus-5-5"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    max_tokens: int = Field(32000, ge=2000, le=128000)
+    max_sources: int = Field(10, ge=1, le=30)
+    # Originality check: share of the draft's 8-word phrases found in one source.
+    max_overlap_percent: float = Field(8.0, ge=0, le=100)
+    templates: list[PromptTemplate] = Field(default_factory=_default_templates)
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     file: str = "~/ContentFetch/logs/contentfetch.log"
@@ -150,6 +208,7 @@ class AppConfig(BaseModel):
     extract: ExtractConfig = Field(default_factory=ExtractConfig)
     rank: RankConfig = Field(default_factory=RankConfig)
     save: SaveConfig = Field(default_factory=SaveConfig)
+    writer: WriterConfig = Field(default_factory=WriterConfig)
     query_templates: dict[str, list[str]] = Field(
         default_factory=lambda: {"en": ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}"]}
     )
@@ -186,6 +245,7 @@ class Secrets(BaseSettings):
     brave_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     serpapi_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None  # Claude writer (Write page)
 
     def get(self, provider: str) -> str | None:
         """Return the key for ``provider`` or ``None`` if not configured."""

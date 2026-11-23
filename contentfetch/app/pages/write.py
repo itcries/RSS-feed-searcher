@@ -1,0 +1,280 @@
+"""Write Article: a content brief from chosen articles, then a new article written by Claude."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+from sqlmodel import Session, col, select
+
+from contentfetch.app.state import engine
+from contentfetch.app.ui import open_in_finder, pick_search
+from contentfetch.config import get_config, get_secrets
+from contentfetch.core.write.brief import build_brief, render_brief
+from contentfetch.core.write.claude import (
+    MODELS,
+    ArticleStream,
+    WriterError,
+    cost_usd,
+    estimate_tokens,
+    make_client,
+)
+from contentfetch.core.write.drafts import (
+    article_sources,
+    delete_draft,
+    list_drafts,
+    save_draft,
+)
+from contentfetch.core.write.prompts import build_system_prompt, build_user_message
+from contentfetch.db.models import Article, Draft, Search, SearchStatus
+
+VERDICT = {
+    "ok": "✅ Original",
+    "review": "⚠️ Some phrases are close to a source: check the highlighted passages",
+    "too_close": "❌ Too close to a source: rewrite the highlighted passages",
+}
+
+st.title("✍️ Write Article")
+st.caption(
+    "Pick gathered articles as material. Claude writes one new article from them in your "
+    "chosen language, then the app checks it for phrases copied from the sources."
+)
+
+cfg = get_config()
+api_key = get_secrets().get("anthropic")
+if not api_key:
+    st.warning(
+        "Add your Claude API key in **Settings → Writing** to write here. Without it you can "
+        "still build the brief and copy the prompt."
+    )
+
+search = pick_search("write-search", statuses=(SearchStatus.READY, SearchStatus.DONE))
+if search is None:
+    st.info("No finished searches yet. Run one on the **New Search** page first.")
+    st.stop()
+assert search.id is not None
+sid = search.id
+
+with Session(engine()) as s:
+    arts = list(
+        s.exec(
+            select(Article)
+            .where(Article.search_id == sid, col(Article.duplicate_of).is_(None))
+            .order_by(col(Article.rank))
+        ).all()
+    )
+drafts = list_drafts(engine(), sid)
+
+tab_new, tab_drafts = st.tabs(["New article", f"Drafts ({len(drafts)})"])
+
+
+# --------------------------------------------------------------------------- new article
+def _new_article(search: Search, sid: int) -> None:
+    if not arts:
+        st.write("This search has no extracted articles.")
+        return
+
+    st.subheader("1. Sources")
+    default_n = min(8, cfg.writer.max_sources)
+    df = pd.DataFrame(
+        [
+            {
+                "use": i < default_n,
+                "rank": a.rank,
+                "score": round(a.score, 1),
+                "title": a.title,
+                "site": a.site_name or a.domain,
+                "lang": a.language,
+                "words": a.word_count,
+                "id": a.id,
+            }
+            for i, a in enumerate(arts)
+        ]
+    )
+    edited = st.data_editor(
+        df,
+        key=f"write-src-{sid}",
+        hide_index=True,
+        width="stretch",
+        disabled=[c for c in df.columns if c != "use"],
+        column_config={
+            "use": st.column_config.CheckboxColumn("Use", width="small"),
+            "id": None,
+            "title": st.column_config.TextColumn("Title", width="large"),
+        },
+    )
+    chosen_ids = [int(r["id"]) for _, r in edited.iterrows() if r["use"]]
+    if len(chosen_ids) > cfg.writer.max_sources:
+        st.error(
+            f"Pick at most {cfg.writer.max_sources} sources (Settings → Writing changes the limit)."
+        )
+        return
+    if not chosen_ids:
+        st.info("Tick at least one article to use as material.")
+        return
+    st.caption(f"{len(chosen_ids)} sources selected. 5–8 good articles usually work best.")
+
+    sources = article_sources(engine(), chosen_ids)
+
+    st.subheader("2. Article settings")
+    lang_codes = list(cfg.languages)
+    c1, c2, c3 = st.columns([1, 2, 1])
+    language = c1.selectbox(
+        "Write in",
+        lang_codes,
+        index=lang_codes.index(search.language) if search.language in lang_codes else 0,
+        format_func=lambda c: cfg.languages.get(c, c),
+        key=f"write-lang-{sid}",
+    )
+    templates = cfg.writer.templates
+    tpl_names = [t.name for t in templates] + ["(no template)"]
+    tpl_name = c2.selectbox(
+        "Article type (prompt template)", tpl_names, key=f"write-tpl-{sid}",
+        help="Edit or add templates in Settings → Writing.",
+    )  # fmt: skip
+    template = next((t.instructions for t in templates if t.name == tpl_name), "")
+    default_kw = (search.keyword_variants or {}).get(language) or search.primary_keyword
+    keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}-{language}")
+    brief = build_brief(keyword or search.primary_keyword, sources)
+    words = c3.number_input(
+        "Length (words)", 200, 6000, brief.target_words, step=100, key=f"write-words-{sid}",
+        help="Suggested from the length of the chosen sources.",
+    )  # fmt: skip
+    notes = st.text_area(
+        "Your notes for Claude (optional)",
+        key=f"write-notes-{sid}",
+        placeholder="e.g. Ми продаємо кавові зерна, згадай доставку по Україні. Тон дружній, "
+        "звертайся на «ви».",
+    )
+    add_sources = st.checkbox("Add a list of sources at the end", value=False)
+
+    with st.expander("📋 Content brief (no AI)"):
+        brief_md = render_brief(brief)
+        st.markdown(brief_md)
+        st.download_button(
+            "Download brief (.md)", brief_md, file_name="brief.md", mime="text/markdown"
+        )
+
+    system = build_system_prompt(
+        language=language, keyword=keyword, template=template, words=int(words),
+        add_sources=add_sources, notes=notes,
+    )  # fmt: skip
+    user = build_user_message(brief)
+    with st.expander("Prompt that will be sent (copy it to use in claude.ai instead)"):
+        st.code(system + "\n\n" + user, language="markdown", wrap_lines=True, height=300)
+
+    model = cfg.writer.model
+    in_tok = estimate_tokens(system + user)
+    out_tok = int(words * 2.2) + 3000  # article (Cyrillic ≈ 2 tokens per word) + thinking
+    st.caption(
+        f"Model: {MODELS.get(model, (model,))[0]} · about {in_tok:,} input tokens · "
+        f"estimated cost ≈ ${cost_usd(model, in_tok, out_tok):.2f}"
+    )
+
+    if st.button("✍️ Write with Claude", type="primary", disabled=not api_key):
+        assert api_key
+        stream = ArticleStream(
+            make_client(api_key), model=model, effort=cfg.writer.effort,
+            max_tokens=cfg.writer.max_tokens, system=system, user=user,
+        )  # fmt: skip
+        st.info("Claude is thinking, then writing. This usually takes 1–3 minutes.")
+        try:
+            with st.container(border=True):
+                st.write_stream(stream)
+        except WriterError as e:
+            st.error(str(e))
+            return
+        result = stream.result
+        if result is None or not result.text:
+            st.error("Claude returned no text. Try again.")
+            return
+        draft = save_draft(
+            engine(), cfg, search,
+            Draft(
+                search_id=sid, keyword=keyword, language=language, template=tpl_name,
+                notes=notes, model=result.model, source_ids=chosen_ids, markdown=result.text,
+                input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+                cost_usd=result.cost_usd,
+            ),
+            sources,
+        )  # fmt: skip
+        if result.truncated:
+            st.warning("The article hit the length limit and may be cut off at the end.")
+        o = draft.originality
+        st.success(
+            f"Saved as {Path(draft.path or '').name} · cost ${result.cost_usd:.2f} · "
+            f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%)"
+        )
+        st.caption("Open the **Drafts** tab to review, edit and re-check it.")
+
+
+with tab_new:
+    _new_article(search, sid)
+
+# --------------------------------------------------------------------------- drafts
+with tab_drafts:
+    if not drafts:
+        st.write("No drafts for this search yet.")
+    for d in drafts:
+        o = d.originality or {}
+        label = (
+            f"{d.title or d.keyword} · {d.language} · {d.created_at.astimezone():%Y-%m-%d %H:%M} · "
+            f"{VERDICT.get(str(o.get('verdict')), '?').split(':')[0]}"
+        )
+        with st.expander(label):
+            st.caption(
+                f"{d.template} · {MODELS.get(d.model, (d.model,))[0]} · "
+                f"{o.get('words', 0)} words · cost ${d.cost_usd:.2f} · {len(d.source_ids)} sources"
+            )
+            st.markdown(
+                f"**Originality:** {VERDICT.get(str(o.get('verdict')), 'not checked')}  \n"
+                f"Max overlap with one source: **{o.get('max_percent', 0)}%** "
+                f"(limit {cfg.writer.max_overlap_percent:g}%) · with all sources: "
+                f"{o.get('total_percent', 0)}%"
+            )
+            per = o.get("per_source") or []
+            if per:
+                st.dataframe(
+                    pd.DataFrame(per)[["n", "percent", "title", "url"]],
+                    hide_index=True, width="stretch",
+                )  # fmt: skip
+            passages = o.get("passages") or []
+            if passages:
+                st.markdown("**Phrases repeated word for word from sources:**")
+                for p in passages:
+                    st.markdown(f"> {p}")
+            view, edit = st.tabs(["Preview", "Edit"])
+            with view:
+                st.markdown(d.markdown)
+            with edit:
+                new_md = st.text_area(
+                    "Markdown", d.markdown, height=500, key=f"draft-md-{d.id}",
+                    label_visibility="collapsed",
+                )  # fmt: skip
+                if st.button("💾 Save edits and re-check", key=f"draft-save-{d.id}"):
+                    d.markdown = new_md
+                    save_draft(engine(), cfg, search, d, article_sources(engine(), d.source_ids))
+                    st.toast("Saved and re-checked")
+                    st.rerun()
+            c1, c2, c3, c4 = st.columns(4)
+            md_path = Path(d.path) if d.path else None
+            if md_path and md_path.exists():
+                c1.download_button(
+                    "⬇️ .md", md_path.read_bytes(), file_name=md_path.name,
+                    mime="text/markdown", key=f"dl-md-{d.id}",
+                )  # fmt: skip
+                docx = md_path.with_suffix(".docx")
+                if docx.exists():
+                    c2.download_button(
+                        "⬇️ .docx", docx.read_bytes(), file_name=docx.name,
+                        key=f"dl-docx-{d.id}",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )  # fmt: skip
+                if c3.button("📂 Show in Finder", key=f"finder-{d.id}"):
+                    open_in_finder(md_path, reveal=True)
+            if c4.button("Remove from list", key=f"rm-draft-{d.id}",
+                         help="Removes it from the app; the files stay on disk."):  # fmt: skip
+                assert d.id is not None
+                delete_draft(engine(), d.id)
+                st.rerun()

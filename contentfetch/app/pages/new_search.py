@@ -117,7 +117,7 @@ with st.form("new_search", border=True):
         value=d.auto_save,
         help="Off: you review and pick articles on the Results page before anything is saved.",
     )
-    submitted = st.form_submit_button("Start", type="primary", use_container_width=True)
+    submitted = st.form_submit_button("Start", type="primary", width="stretch")
 
 if submitted:
     errors = []

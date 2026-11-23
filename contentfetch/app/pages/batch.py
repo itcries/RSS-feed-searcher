@@ -84,7 +84,7 @@ with st.expander("➕ New batch", expanded=not list_batches(engine())):
                     ]
                 ),
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
             if st.button(f"Queue {len(items)} searches", type="primary", disabled=not formats):
                 bid = create_batch(
@@ -173,7 +173,7 @@ def batches_panel() -> None:
                     ]
                 ),
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
             failed = [
                 (j, s) for j, s in rows if j.status in (JobStatus.FAILED, JobStatus.CANCELLED)
