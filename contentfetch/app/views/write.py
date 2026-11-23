@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -30,6 +31,7 @@ from contentfetch.core.write.drafts import (
 from contentfetch.core.write.prompts import (
     Company,
     PromptOptions,
+    build_chat_prompt,
     build_system_prompt,
     build_user_message,
 )
@@ -243,8 +245,17 @@ def _new_article(search: Search, sid: int) -> None:
         )
     )  # fmt: skip
     user = build_user_message(brief, int(per_source))
-    with st.expander("Prompt that will be sent (copy it to use in claude.ai instead)"):
-        st.code(system + "\n\n" + user, language="markdown", wrap_lines=True, height=300)
+
+    st.subheader("3. Write")
+    mode = st.radio(
+        "How to write", ["chat", "api"], horizontal=True, key=f"write-mode-{sid}",
+        format_func=lambda m: {"chat": "📋 Copy the prompt to Claude chat (uses your Claude plan)",
+                               "api": "🤖 Claude API (automatic, paid per use)"}[m],
+    )  # fmt: skip
+    if mode == "chat":
+        _chat_mode(search, sid, brief, system, keyword, language, tpl_name, notes, angle,
+                   chosen_ids, seo_keys, sources)  # fmt: skip
+        return
 
     model = cfg.writer.model
     in_tok = estimate_tokens(system + user)
@@ -324,6 +335,64 @@ def _new_article(search: Search, sid: int) -> None:
                 mime="text/markdown", on_click="ignore",
             )  # fmt: skip
         st.caption("Open the **Drafts** tab to review, edit and re-check it.")
+
+
+def _chat_mode(search: Search, sid: int, brief: Any, system: str, keyword: str, language: str,
+               tpl_name: str, notes: str, angle: str, chosen_ids: list[int], seo_keys: list[str],
+               sources: Any) -> None:  # fmt: skip
+    """Prompt to copy into claude.ai, then paste the answer back to save it as a draft."""
+    cfg = get_config()
+    c1, c2 = st.columns([2, 1])
+    chat_words = c2.number_input(
+        "Words per source in this prompt", 0, 5000, min(700, cfg.writer.max_words_per_source or 700),
+        step=100, key=f"chat-wps-{sid}",
+        help="Shorter = the prompt fits Claude chat's limits better. 0 = whole sources.",
+    )  # fmt: skip
+    prompt = build_chat_prompt(system, build_user_message(brief, int(chat_words)))
+    tokens = estimate_tokens(prompt)
+    c1.markdown(
+        "**1.** Copy the prompt (icon at the top right of the box) or download it as a file.  \n"
+        "**2.** In [claude.ai](https://claude.ai/new) start a new chat, paste it (for long "
+        "prompts, attach the downloaded file instead) and send. Turn on web search in the chat "
+        "if you want Claude to check current laws.  \n"
+        "**3.** Copy Claude's whole answer and paste it below → **Save as draft**."
+    )
+    st.caption(f"About {tokens:,} tokens · {len(prompt):,} characters.")
+    st.code(prompt, language="markdown", wrap_lines=True, height=260)
+    slug = re.sub(r"[^\w]+", "-", keyword.lower()).strip("-")[:60] or "prompt"
+    st.download_button("⬇️ Download the prompt (.md) to attach in Claude", prompt,
+                       file_name=f"prompt-{slug}.md", mime="text/markdown", on_click="ignore",
+                       key=f"chat-dl-{sid}")  # fmt: skip
+    with st.form(key=f"chat-answer-{sid}"):
+        answer = st.text_area("Claude's answer (paste the whole text: Meta title, Meta "
+                              "description and the article)", height=260)  # fmt: skip
+        save = st.form_submit_button("💾 Save as draft", type="primary")
+    if save:
+        text = answer.strip()
+        if len(text.split()) < 50:
+            st.warning("Paste Claude's whole answer first.")
+            return
+        draft = save_draft(
+            engine(), cfg, search,
+            Draft(search_id=sid, keyword=keyword, language=language, template=tpl_name,
+                  notes=notes, angle=angle, model="claude.ai (chat)", source_ids=chosen_ids,
+                  markdown=text, cost_usd=0.0, seo_keys=seo_keys, lsi=brief.lsi_phrases),
+            sources,
+        )  # fmt: skip
+        o = draft.originality
+        st.success(
+            f"Saved as {Path(draft.path or '').name} · "
+            f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%). "
+            "Open the **Drafts** tab for the SEO checklist, edits and downloads."
+        )
+        md_path = Path(draft.path or "")
+        if md_path.with_suffix(".docx").exists():
+            st.download_button(
+                "⬇️ Download .docx", md_path.with_suffix(".docx").read_bytes(),
+                file_name=md_path.with_suffix(".docx").name, on_click="ignore", type="primary",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key=f"chat-docx-{draft.id}",
+            )  # fmt: skip
 
 
 with tab_new:

@@ -430,3 +430,12 @@ def build_translation_prompt(target: str, keyword: str, meta: bool = True) -> st
         + ("Meta title, Meta description, потім стаття" if meta else "Стаття")
         + " в Markdown: один H1 (# …), H2/H3.\n- Виведи лише статтю, без коментарів.\n"
     )
+
+
+def build_chat_prompt(system: str, user: str) -> str:
+    """One message for Claude chat (claude.ai): the rules, then the brief and the sources."""
+    return (
+        "Нижче — інструкції для статті, бриф і джерела. Виконай інструкції та виведи лише "
+        "результат у вказаному форматі.\n\n"
+        "<instructions>\n" + system.strip() + "\n</instructions>\n\n" + user.strip() + "\n"
+    )

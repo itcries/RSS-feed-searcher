@@ -403,3 +403,16 @@ def test_brief_lsi_phrases() -> None:
     lsi = build_brief("влк", [a, b]).lsi_phrases
     assert "розклад хвороб" in lsi and "військово-лікарська комісія" in lsi
     assert not any(p.startswith("під ") for p in lsi)
+
+
+def test_chat_prompt_combines_rules_and_material() -> None:
+    from contentfetch.core.write.prompts import build_chat_prompt
+
+    brief = build_brief("кава", [_src(1, TEXT_A, [])])
+    system = build_system_prompt(PromptOptions(language="uk", keyword="кава", template="",
+                                               words=900, add_sources=False))  # fmt: skip
+    p = build_chat_prompt(system, build_user_message(brief, 100))
+    assert p.startswith("Нижче — інструкції") and "<instructions>" in p and "</instructions>" in p
+    assert (
+        "«Коротко про головне»" in p and "<source " in p and p.rstrip().endswith("Напиши статтю.")
+    )

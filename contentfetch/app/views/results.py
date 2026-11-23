@@ -55,6 +55,13 @@ with Session(engine()) as s:
         ).all()
     )
 
+if arts and search.status in (SearchStatus.READY, SearchStatus.DONE):
+    st.page_link(
+        "views/write.py",
+        label="✍️ Write an article from these results — or copy the prompt for Claude chat",
+        icon="➡️",
+    )
+
 tab_articles, tab_skipped, tab_rerun = st.tabs(
     [f"Articles ({len(arts)})", f"Skipped ({len(skipped)})", "Re-run steps"]
 )
