@@ -218,3 +218,14 @@ class Draft(SQLModel, table=True):
     meta_description: str = ""
     revision_of: int | None = None  # draft this version was rewritten from
     comments: str = Field(default="", sa_column=Column(Text))  # the client's comments
+
+
+class KeywordResearch(SQLModel, table=True):
+    """One keyword research run (Keyword Research page); keywords stored as JSON rows."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    seeds: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON))  # {lang: seed}
+    deep: bool = False
+    keywords: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    errors: int = 0

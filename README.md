@@ -93,6 +93,20 @@ File names keep Cyrillic (`Як заварити каву` → `001_як-зав�
 - **Ukrainian sites outside .ua:** with "Ukrainian sites only", sites in generic zones (`.com`, `.pro`, `.org`, `.info`…) are no longer dropped before downloading. They are kept when the page is in Ukrainian, or in Russian with clear Ukrainian signs (+380 phones, грн, Ukrainian cities, ЗСУ/ТЦК, .gov.ua links). Other countries' zones (`.pl`, `.kz`…) are still skipped.
 - **Ranking:** Ukrainian and Russian articles compete fairly. Keyword scores, title matching and semantic similarity use the matching language's keyword, and the light stemmer handles common Ukrainian and Russian endings (`каву`/`кава`, `статьи`/`статья`).
 
+### Keyword research
+
+**🔑 Keyword Research** finds the queries people really type, from search-engine autocomplete (Google suggestions through your SearXNG; `autocomplete: "google"` in `searxng/settings.yml`).
+
+1. Type a seed phrase in Ukrainian (and optionally the same in Russian), e.g. `оскарження влк`.
+2. The app asks autocomplete for the seed, question forms (`як / що / чи / коли / скільки … + seed`) and, with *Letter expansion*, the seed + each letter (а…я). *Second level* also expands the best results (slower). A run takes about 30–90 seconds and gives 100–300 keywords.
+3. Each keyword gets:
+   - **Popularity** (0–100): how often and how high it appears in suggestions. It is relative; exact monthly volumes need a paid service (Serpstat, Ahrefs, Google Ads Keyword Planner).
+   - **Intent**: commercial (lawyer, price, reviews, city), informational (як, строк, зразок, порядок…), navigational (Дія, Резерв+…) or mixed.
+   - **Question** flag and a **topic cluster** (keywords grouped by what they add to the seed: «строк», «ціна», «до суду», «після мобілізації»…).
+4. Filter, tick keywords (✓) and: **Create a search from selected** (up to 30 queries, sent as your own queries), **Copy as SEO keys** for the Write Article page, or **Download CSV** for Excel.
+
+Past runs are kept and can be reopened from the *Research* list.
+
 ### Writing new articles (Claude API, optional)
 
 The **Write Article** page turns several gathered articles into one new, original article.

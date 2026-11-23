@@ -21,6 +21,7 @@ bootstrap()
 PAGES = Path(__file__).parent / "views"
 nav = st.navigation(
     [
+        st.Page(PAGES / "keywords.py", title="Keyword Research", icon="🔑"),
         st.Page(PAGES / "new_search.py", title="New Search", icon="🔎", default=True),
         st.Page(PAGES / "results.py", title="Results", icon="📊"),
         st.Page(PAGES / "write.py", title="Write Article", icon="✍️"),

@@ -12,7 +12,7 @@ server:
 
 search:
   safe_search: 0
-  autocomplete: ""
+  autocomplete: "google"
   formats:
     - html
     - json                # required: ContentFetch uses the JSON API
