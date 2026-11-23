@@ -54,7 +54,7 @@ if not api_key:
 
 search = pick_search("write-search", statuses=(SearchStatus.READY, SearchStatus.DONE))
 if search is None:
-    st.info("No finished searches yet. Run one on the **New Search** page first.")
+    st.info("No finished searches yet. Run one on the **Find Sources** page first.")
     st.stop()
 assert search.id is not None
 sid = search.id

@@ -24,7 +24,7 @@ st.title("📊 Results")
 
 search = pick_search("results-search")
 if search is None:
-    st.info("No searches yet. Start one on the **New Search** page.")
+    st.info("No searches yet. Start one on the **Find Sources** page.")
     st.stop()
 assert search.id is not None
 sid = search.id

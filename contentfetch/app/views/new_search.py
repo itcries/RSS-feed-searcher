@@ -25,7 +25,7 @@ DATE_LABELS: dict[str, str] = {
     "week": "Past week",
 }
 
-st.title("🔎 New Search")
+st.title("🔎 Find Sources")
 st.caption(
     "Find articles for your keywords, extract the clean text, rank them and save them as files."
 )

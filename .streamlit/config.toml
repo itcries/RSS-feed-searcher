@@ -9,4 +9,11 @@ headless = true
 runOnSave = false
 
 [theme]
-primaryColor = "#2f6fdf"
+base = "light"
+primaryColor = "#1f4e8c"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f9"
+textColor = "#1d2433"
+borderColor = "#dde3ec"
+showWidgetBorder = true
+baseRadius = "0.6rem"

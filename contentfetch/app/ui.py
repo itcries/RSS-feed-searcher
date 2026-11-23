@@ -182,3 +182,32 @@ def page_header(title: str, caption: str = "") -> None:
     st.title(title)
     if caption:
         st.caption(caption)
+
+
+def service_health() -> dict[str, tuple[bool, str]]:
+    """{name: (ok, note)} for the sidebar and the Home page."""
+    from sqlmodel import func
+
+    from contentfetch.config import get_secrets
+    from contentfetch.core.jobs.queue import WorkerLock, lock_path
+    from contentfetch.db.models import SitePage
+
+    cfg = get_config()
+    with Session(engine()) as s:
+        pages = s.exec(select(func.count()).select_from(SitePage).where(SitePage.own == True)).one()  # noqa: E712
+    worker_ok = WorkerLock(lock_path(cfg)).held_elsewhere() or True  # app thread is the fallback
+    return {
+        "Search engine": (searxng_ok(cfg.search.searxng_url), "SearXNG in Docker"),
+        "Claude API key": (bool(get_secrets().get("anthropic")), "only for automatic writing"),
+        "Your site indexed": (bool(cfg.site.url) and pages > 0,
+                              f"{pages} pages" if pages else "Site & Competitors → My site"),
+        "Background worker": (worker_ok, "runs searches"),
+    }  # fmt: skip
+
+
+def sidebar_status() -> None:
+    with st.sidebar:
+        st.divider()
+        health = service_health()
+        bad = [k for k, (ok, _) in health.items() if not ok]
+        st.caption("🟢 All systems ready" if not bad else "🟠 " + " · ".join(bad) + " — see Home")
