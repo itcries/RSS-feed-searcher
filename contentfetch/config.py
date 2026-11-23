@@ -190,15 +190,16 @@ class WriterConfig(BaseModel):
     templates: list[PromptTemplate] = Field(default_factory=_default_templates)
     # The company's own material (E-E-A-T, call to action). Filled in Settings → Writing.
     company_about: str = (
-        "Юридична компанія «Моє Право». Наші адвокати спеціалізуються на військових питаннях: "
-        "ВЛК, ТЦК, мобілізація, відстрочки, звільнення з військової служби, оскарження рішень "
-        "у суді."
+        "Юридична компанія «Моє Право». Адвокати компанії допомагають у військових справах "
+        "(ВЛК, ТЦК, мобілізація, відстрочки, звільнення зі служби), сімейних справах, спорах з "
+        "банками й фінансовими компаніями щодо кредитів, справах про ДТП і за ст. 130 КУпАП, "
+        "а також у кримінальних справах."
     )
     # What makes us different (only true, checkable things: no guarantees, no "the best").
     # Generic defaults for a law firm; edit them in Settings to match the firm exactly.
     strengths: str = (
-        "- Адвокати, які спеціалізуються на військовому праві й щодня працюють зі справами щодо "
-        "ВЛК, ТЦК, мобілізації, відстрочок і звільнення з військової служби.\n"
+        "- Адвокати, які щодня працюють із військовими, сімейними, кредитними, кримінальними "
+        "справами та справами про ДТП.\n"
         "- Повний супровід: від аналізу документів і консультації до досудового оскарження та "
         "представництва в суді.\n"
         "- Індивідуальна стратегія під обставини клієнта, а не шаблонні рішення.\n"
@@ -213,7 +214,7 @@ class WriterConfig(BaseModel):
     style_sample: str = ""  # a paragraph from our site, for the tone
     meta: bool = True  # Meta title / description before the article
     faq: bool = True  # "Часті питання" block
-    examples: bool = True  # good/bad style examples in the prompt (~1,500 tokens more)
+    examples: bool = True  # "topic & intent" and "form" rules in the prompt
 
 
 class SiteConfig(BaseModel):

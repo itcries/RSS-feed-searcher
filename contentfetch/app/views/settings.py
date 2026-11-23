@@ -360,7 +360,7 @@ with tabs[6]:
     wr.meta = c1.checkbox("Meta title and description before each article", wr.meta)
     wr.faq = c2.checkbox("«Часті питання» (FAQ) block at the end", wr.faq)
     wr.examples = st.checkbox(
-        "Include good/bad writing examples in the prompt (≈1,500 tokens more, noticeably better text)",
+        "Include the «topic & intent» and «form» rules in the prompt (tables, bold, openers…)",
         wr.examples,
     )
     st.markdown("**Prompt templates** (article types offered on the Write page)")

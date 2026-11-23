@@ -423,6 +423,9 @@ def test_style_examples_in_prompt() -> None:
                                            add_sources=False))  # fmt: skip
     off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                             add_sources=False, examples=False))  # fmt: skip
-    assert "## Приклади: як писати і як не писати" in on and "не використовуй їх" in on
-    assert "| Поняття | Що означає | Кого стосується |" in on  # correct table format
-    assert "Приклади: як писати" not in off and len(on) > len(off) + 3000
+    assert "## Тематика та інтент" in on and "визнач інтент читача" in on
+    assert "однакова\n  кількість колонок" in on and "## Форма" in on
+    assert "Тематика та інтент" not in off
+    # No topic-specific examples in the general rules.
+    for word in ("ВЛК", "ТЦК", "115 КК", "Розкладу хвороб", "аліменти"):
+        assert word not in on, word
