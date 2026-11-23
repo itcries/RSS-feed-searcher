@@ -429,3 +429,10 @@ def test_style_examples_in_prompt() -> None:
     # No topic-specific examples in the general rules.
     for word in ("ВЛК", "ТЦК", "115 КК", "Розкладу хвороб", "аліменти"):
         assert word not in on, word
+
+
+def test_brief_strips_roman_numerals() -> None:
+    a = _src(1, TEXT_A, ["II. Які документи потрібні для звільнення?", "IV) Судова практика"])
+    b = _src(2, TEXT_B, ["Які документи потрібні для звільнення", "Судова практика"])
+    heads = [i.heading for i in build_brief("x", [a, b]).outline]
+    assert all(not h.startswith(("II", "IV")) for h in heads) and len(heads) == 2

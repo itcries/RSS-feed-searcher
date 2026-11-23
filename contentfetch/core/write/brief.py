@@ -121,6 +121,7 @@ def _clean_heading(text: str) -> str:
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", str(text))  # markdown links
     text = re.sub(r"^[^\w«\"(]+", "", text)  # emoji, bullets
     text = re.sub(r"^[\d.)\s]+", "", text).strip(" *_#:")  # "1. ", bold markers
+    text = re.sub(r"^[IVXLC]{1,6}[.)]\s+", "", text)  # Roman numerals: "II. Документи"
     return " ".join(text.split())
 
 

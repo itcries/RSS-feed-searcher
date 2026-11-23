@@ -122,131 +122,145 @@ def _new_article(search: Search, sid: int) -> None:
     _combine_box(search, sid, chosen_ids)
 
     st.subheader("2. Article settings")
-    lang_codes = list(cfg.languages)
-    c1, c2, c3 = st.columns([1, 2, 1])
-    language = c1.selectbox(
-        "Write in",
-        lang_codes,
-        index=lang_codes.index(search.language) if search.language in lang_codes else 0,
-        format_func=lambda c: cfg.languages.get(c, c),
-        key=f"write-lang-{sid}",
+    st.caption(
+        "Fill in the fields and press **✅ Create the prompt**. The prompt is built only from "
+        "what is in this form at that moment; edit a field later and press the button again."
     )
-    templates = cfg.writer.templates
+    wr = cfg.writer
+    lang_codes = list(cfg.languages)
+    templates = wr.templates
     tpl_names = [t.name for t in templates] + ["(no template)"]
-    tpl_name = c2.selectbox(
-        "Article type (prompt template)", tpl_names, key=f"write-tpl-{sid}",
-        help="Edit or add templates in Settings → Writing.",
-    )  # fmt: skip
-    template = next((t.instructions for t in templates if t.name == tpl_name), "")
-    default_kw = (search.keyword_variants or {}).get(language) or search.primary_keyword
-    keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}-{language}")
-    brief = build_brief(keyword or search.primary_keyword, sources)
-    words = c3.number_input(
-        "Length (words)", 200, 6000, brief.target_words, step=100, key=f"write-words-{sid}",
-        help="Suggested from the length of the chosen sources.",
-    )  # fmt: skip
+    default_kw = (search.keyword_variants or {}).get(search.language) or search.primary_keyword
+    default_words = build_brief(default_kw, sources).target_words
     suggested = [
         q
         for q in dict.fromkeys(
             [*search.secondary_keywords, *(search.custom_queries or []),
              *(search.keyword_variants or {}).values()]
         )
-        if q.strip() and q.strip().lower() != (keyword or "").strip().lower()
+        if q.strip() and q.strip().lower() != default_kw.strip().lower()
         and not re.match(r"^(uk|ru|en):", q.strip())
     ]  # fmt: skip
-    seo_txt = st.text_area(
-        "SEO keys (one per line; the main keyword is added automatically)",
-        "\n".join(suggested), key=f"write-seo-{sid}-{language}", height=100,
-        help="Extra phrases to use 1–2 times each. Prefilled from your secondary keywords and "
-        "own queries; add phrases from your SEO tool.",
-    )  # fmt: skip
-    seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
-    wr = cfg.writer
-    with st.expander("🏢 Company, author and our cases (E-E-A-T)", expanded=not wr.cases):
-        st.caption(
-            "Defaults come from Settings → Writing; changes here apply to this article only."
-        )
-        about = st.text_area("About the company (for the call to action)", wr.company_about,
-                             key=f"write-about-{sid}")  # fmt: skip
-        author = st.text_input("Author / expert", wr.author, key=f"write-author-{sid}",
-                               placeholder="Адвокат …, … років практики у військовому праві")  # fmt: skip
-        cases = st.text_area(
-            "Our cases (real examples of our work; Claude uses only what is written here)",
-            wr.cases, key=f"write-cases-{sid}", height=120,
-            placeholder="Клієнта визнали непридатним за пунктом «а» статті 74, але ТЦК не "
-            "вніс дані до реєстру. Ми подали позов; суд зобовʼязав… (без персональних даних)",
+    with st.form(key=f"article-settings-{sid}"):
+        c1, c2, c3 = st.columns([1, 2, 1])
+        language = c1.selectbox(
+            "Write in", lang_codes,
+            index=lang_codes.index(search.language) if search.language in lang_codes else 0,
+            format_func=lambda c: cfg.languages.get(c, c), key=f"write-lang-{sid}",
         )  # fmt: skip
-        strengths = st.text_area(
-            "Our strengths (only true, checkable things)", wr.strengths,
-            key=f"write-strengths-{sid}",
-            placeholder="напр.: адвокати, які спеціалізуються лише на військовому праві; "
-            "онлайн-консультації по всій Україні; супровід від скарги до суду",
+        tpl_name = c2.selectbox("Article type (prompt template)", tpl_names,
+                                key=f"write-tpl-{sid}",
+                                help="Edit or add templates in Settings → Writing.")  # fmt: skip
+        words = c3.number_input("Length (words)", 200, 6000, default_words, step=100,
+                                key=f"write-words-{sid}",
+                                help="Suggested from the length of the chosen sources.")  # fmt: skip
+        keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}")
+        seo_txt = st.text_area(
+            "SEO keys (one per line; the main keyword is added automatically)",
+            "\n".join(suggested), key=f"write-seo-{sid}", height=100,
+            help="Extra phrases to use 1–2 times each.",
         )  # fmt: skip
-        style_sample = st.text_area("Sample of our text, for the tone (optional)",
-                                    wr.style_sample, key=f"write-style-{sid}")  # fmt: skip
-    notes = st.text_area(
-        "Your notes for Claude (optional)",
-        key=f"write-notes-{sid}",
-        placeholder="e.g. Ми продаємо кавові зерна, згадай доставку по Україні. Тон дружній, "
-        "звертайся на «ви».",
-    )
-    angle = st.text_area(
-        "Your angle and own material (optional, makes the article more unique)",
-        key=f"write-angle-{sid}",
-        placeholder="e.g. Пишемо від імені адвоката, який веде такі справи з 2023 року. "
-        "Наш досвід: суди частіше скасовують постанови ВЛК, коли не було обстеження у "
-        "профільного лікаря. Додай чекліст документів.",
-        help="Your viewpoint, experience, cases, prices or data. Claude builds the article "
-        "around this and does not invent details beyond it.",
-    )
-    c1, c2 = st.columns([3, 1])
-    research = c1.checkbox(
-        "🔎 Research the topic on the web while writing",
-        value=cfg.writer.research,
-        key=f"write-research-{sid}",
-        help="Claude checks laws, numbers and dates, finds recent changes and covers what "
-        "the sources miss. Adds about $0.01 per search plus the pages it reads.",
-    )
-    max_searches = c2.number_input(
-        "Max searches", 1, 20, cfg.writer.max_searches, key=f"write-maxs-{sid}",
-        disabled=not research,
-    )  # fmt: skip
-    c1, c2 = st.columns([3, 1])
-    add_sources = c1.checkbox("Add a list of sources at the end", value=False)
-    per_source = c2.number_input(
-        "Words used per source", 0, 20000, cfg.writer.max_words_per_source, step=250,
-        key=f"write-wps-{sid}",
-        help="Long sources are the main cost. Each source is cut at a paragraph end after "
-        "this many words (0 = whole text). Links and images are left out.",
-    )  # fmt: skip
+        with st.expander("🏢 Company, author and our cases (E-E-A-T)"):
+            st.caption(
+                "Defaults come from Settings → Writing; changes here apply to this article only."
+            )
+            about = st.text_area("About the company (for the call to action)", wr.company_about,
+                                 key=f"write-about-{sid}")  # fmt: skip
+            strengths = st.text_area("Our strengths (only true, checkable things)", wr.strengths,
+                                     key=f"write-strengths-{sid}")  # fmt: skip
+            author = st.text_input("Author / expert", wr.author, key=f"write-author-{sid}",
+                                   placeholder="Адвокат …, … років практики")  # fmt: skip
+            cases = st.text_area("Our cases (Claude uses only what is written here)", wr.cases,
+                                 key=f"write-cases-{sid}", height=150)  # fmt: skip
+            style_sample = st.text_area("Sample of our text, for the tone (optional)",
+                                        wr.style_sample, key=f"write-style-{sid}")  # fmt: skip
+        notes = st.text_area("Your notes for Claude (optional)", key=f"write-notes-{sid}",
+                             placeholder="напр.: тон дружній, звертайся на «ви»; додай чекліст документів")  # fmt: skip
+        angle = st.text_area(
+            "Your angle and own material (optional, makes the article more unique)",
+            key=f"write-angle-{sid}",
+            help="Your viewpoint, experience, data. Claude builds the article around it and "
+            "does not invent details beyond it.",
+        )  # fmt: skip
+        c1, c2 = st.columns([3, 1])
+        research = c1.checkbox(
+            "🔎 Research the topic on the web while writing", value=wr.research,
+            key=f"write-research-{sid}",
+            help="API: Claude searches the web. Claude chat: turn on web search in the chat.",
+        )  # fmt: skip
+        max_searches = c2.number_input("Max searches", 1, 20, wr.max_searches,
+                                       key=f"write-maxs-{sid}")  # fmt: skip
+        c1, c2 = st.columns([3, 1])
+        add_sources = c1.checkbox("Add a list of sources at the end", value=False,
+                                  key=f"write-addsrc-{sid}")  # fmt: skip
+        per_source = c2.number_input(
+            "Words used per source", 0, 20000, min(1000, wr.max_words_per_source or 1000),
+            step=250, key=f"write-wps-{sid}",
+            help="Each source is cut at a paragraph end after this many words (0 = whole "
+            "text). Fewer words = shorter, cheaper prompt.",
+        )  # fmt: skip
+        created = st.form_submit_button("✅ Create the prompt", type="primary")
 
-    with st.expander("📋 Content brief (no AI)"):
+    key = f"prompt-{sid}"
+    if created:
+        brief = build_brief(keyword or search.primary_keyword, sources)
+        links = internal_links(
+            engine(), cfg, f"{keyword} " + " ".join(i.heading for i in brief.outline[:10])
+        )
+        seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
+        template = next((t.instructions for t in templates if t.name == tpl_name), "")
+        system = build_system_prompt(
+            PromptOptions(
+                language=language, keyword=keyword, template=template, words=int(words),
+                add_sources=add_sources, notes=notes, angle=angle, research=research,
+                max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
+                internal_links=links,
+                company=Company(about=about, strengths=strengths, author=author, cases=cases,
+                                style_sample=style_sample),
+                meta=wr.meta, faq=wr.faq, examples=wr.examples,
+            )
+        )  # fmt: skip
+        st.session_state[key] = {
+            "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links,
+            "system": system, "user": build_user_message(brief, int(per_source)),
+            "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
+            "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
+            "max_searches": int(max_searches), "cases": bool(cases.strip()),
+            "author": bool(author.strip()), "per_source": int(per_source),
+            "at": __import__("datetime").datetime.now().strftime("%H:%M:%S"),
+        }  # fmt: skip
+
+    p = st.session_state.get(key)
+    if not p:
+        st.info("Fill in the fields above and press **✅ Create the prompt**.")
+        return
+    if p["chosen_ids"] != list(chosen_ids):
+        st.warning("The selected sources changed after the prompt was created. Press "
+                   "**✅ Create the prompt** again.")  # fmt: skip
+        return
+    st.success(
+        f"Prompt created at {p['at']} · {cfg.languages.get(p['language'], p['language'])} · "
+        f"{p['tpl_name']} · ≈{p['words']} words · keyword «{p['keyword']}» · "
+        f"{len(p['seo_keys'])} SEO keys · {len(p['chosen_ids'])} sources × ≤{p['per_source'] or '∞'} words · "
+        f"cases: {'yes' if p['cases'] else 'no'} · author: {'yes' if p['author'] else 'no'} · "
+        f"notes: {'yes' if p['notes'].strip() else 'no'} · angle: {'yes' if p['angle'].strip() else 'no'} · "
+        f"research: {'yes' if p['research'] else 'no'}"
+    )
+    brief, links, sources = p["brief"], p["links"], p["sources"]
+    system, user = p["system"], p["user"]
+    language, tpl_name, keyword, words = p["language"], p["tpl_name"], p["keyword"], p["words"]
+    seo_keys, notes, angle = p["seo_keys"], p["notes"], p["angle"]
+    research, max_searches = p["research"], p["max_searches"]
+
+    with st.expander("📋 Content brief (no AI, part of the prompt)"):
         brief_md = render_brief(brief)
         st.markdown(brief_md)
-        st.download_button(
-            "Download brief (.md)", brief_md, file_name="brief.md", mime="text/markdown"
-        )
-
-    links = internal_links(
-        engine(), cfg, f"{keyword} " + " ".join(i.heading for i in brief.outline[:10])
-    )
+        st.download_button("Download brief (.md)", brief_md, file_name="brief.md",
+                           mime="text/markdown", on_click="ignore")  # fmt: skip
     if links:
         with st.expander(f"🔗 Internal links Claude may add ({len(links)} of our pages)"):
             for title, url in links:
                 st.markdown(f"- [{title}]({url})")
-    system = build_system_prompt(
-        PromptOptions(
-            language=language, keyword=keyword, template=template, words=int(words),
-            add_sources=add_sources, notes=notes, angle=angle, research=research,
-            max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
-            internal_links=links,
-            company=Company(about=about, strengths=strengths, author=author, cases=cases,
-                            style_sample=style_sample),
-            meta=wr.meta, faq=wr.faq,
-            examples=wr.examples,
-        )
-    )  # fmt: skip
-    user = build_user_message(brief, int(per_source))
 
     st.subheader("3. Write")
     mode = st.radio(
@@ -255,7 +269,7 @@ def _new_article(search: Search, sid: int) -> None:
                                "api": "🤖 Claude API (automatic, paid per use)"}[m],
     )  # fmt: skip
     if mode == "chat":
-        _chat_mode(search, sid, brief, system, keyword, language, tpl_name, notes, angle,
+        _chat_mode(search, sid, brief, system, user, keyword, language, tpl_name, notes, angle,
                    chosen_ids, seo_keys, sources)  # fmt: skip
         return
 
@@ -381,18 +395,14 @@ def _combine_box(search: Search, sid: int, chosen_ids: list[int]) -> None:
     st.caption(f"{len(data)} articles · {sum(x.word_count for x in data):,} words in total.")
 
 
-def _chat_mode(search: Search, sid: int, brief: Any, system: str, keyword: str, language: str,
+def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, keyword: str,
+               language: str,
                tpl_name: str, notes: str, angle: str, chosen_ids: list[int], seo_keys: list[str],
                sources: Any) -> None:  # fmt: skip
     """Prompt to copy into claude.ai, then paste the answer back to save it as a draft."""
     cfg = get_config()
-    c1, c2 = st.columns([2, 1])
-    chat_words = c2.number_input(
-        "Words per source in this prompt", 0, 5000, min(700, cfg.writer.max_words_per_source or 700),
-        step=100, key=f"chat-wps-{sid}",
-        help="Shorter = the prompt fits Claude chat's limits better. 0 = whole sources.",
-    )  # fmt: skip
-    prompt = build_chat_prompt(system, build_user_message(brief, int(chat_words)))
+    prompt = build_chat_prompt(system, user)
+    c1 = st.container()
     tokens = estimate_tokens(prompt)
     c1.markdown(
         "**1.** Copy the prompt (icon at the top right of the box) or download it as a file.  \n"
