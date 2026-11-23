@@ -118,4 +118,4 @@ with tab_searches:
                 open_in_finder(pick.folder_path)
             if c2.button("Open in Results") and pick is not None:
                 st.session_state["current_search_id"] = pick.id
-                st.switch_page("pages/results.py")
+                st.switch_page("views/results.py")

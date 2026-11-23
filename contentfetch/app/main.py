@@ -17,7 +17,8 @@ from contentfetch.app.state import bootstrap  # noqa: E402
 st.set_page_config(page_title="ContentFetch", page_icon="📰", layout="wide")
 bootstrap()
 
-PAGES = Path(__file__).parent / "pages"
+# Not "pages": Streamlit would also list that folder in the sidebar by file name.
+PAGES = Path(__file__).parent / "views"
 nav = st.navigation(
     [
         st.Page(PAGES / "new_search.py", title="New Search", icon="🔎", default=True),

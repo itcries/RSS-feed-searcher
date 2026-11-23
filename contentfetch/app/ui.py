@@ -164,7 +164,7 @@ def progress_panel(search_id: int) -> None:
     if search.status == SearchStatus.READY:
         if st.button("Review results →", type="primary", key=f"review-{search_id}"):
             st.session_state["current_search_id"] = search_id
-            st.switch_page("pages/results.py")
+            st.switch_page("views/results.py")
     if search.status == SearchStatus.DONE and search.folder_path:
         c1, c2 = st.columns([1, 3])
         if c1.button("📂 Open folder", key=f"open-{search_id}"):
