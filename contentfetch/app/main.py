@@ -24,6 +24,7 @@ nav = st.navigation(
         st.Page(PAGES / "new_search.py", title="New Search", icon="🔎", default=True),
         st.Page(PAGES / "results.py", title="Results", icon="📊"),
         st.Page(PAGES / "write.py", title="Write Article", icon="✍️"),
+        st.Page(PAGES / "drafts.py", title="Drafts", icon="📝"),
         st.Page(PAGES / "library.py", title="Library", icon="📚"),
         st.Page(PAGES / "export.py", title="Export", icon="📦"),
         st.Page(PAGES / "batch.py", title="Batch Mode", icon="🗂️"),

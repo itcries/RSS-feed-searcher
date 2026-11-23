@@ -9,8 +9,9 @@ import pandas as pd
 import streamlit as st
 from sqlmodel import Session, col, select
 
+from contentfetch.app.drafts_ui import VERDICT, render_draft
 from contentfetch.app.state import engine
-from contentfetch.app.ui import open_in_finder, pick_search
+from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
 from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
@@ -23,25 +24,16 @@ from contentfetch.core.write.claude import (
 )
 from contentfetch.core.write.drafts import (
     article_sources,
-    delete_draft,
     list_drafts,
     save_draft,
 )
 from contentfetch.core.write.prompts import (
     Company,
     PromptOptions,
-    build_revision_message,
-    build_revision_prompt,
     build_system_prompt,
     build_user_message,
 )
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
-
-VERDICT = {
-    "ok": "✅ Original",
-    "review": "⚠️ Some phrases are close to a source: check the highlighted passages",
-    "too_close": "❌ Too close to a source: rewrite the highlighted passages",
-}
 
 st.title("✍️ Write Article")
 st.caption(
@@ -180,6 +172,12 @@ def _new_article(search: Search, sid: int) -> None:
             placeholder="Клієнта визнали непридатним за пунктом «а» статті 74, але ТЦК не "
             "вніс дані до реєстру. Ми подали позов; суд зобовʼязав… (без персональних даних)",
         )  # fmt: skip
+        strengths = st.text_area(
+            "Our strengths (only true, checkable things)", wr.strengths,
+            key=f"write-strengths-{sid}",
+            placeholder="напр.: адвокати, які спеціалізуються лише на військовому праві; "
+            "онлайн-консультації по всій Україні; супровід від скарги до суду",
+        )  # fmt: skip
         style_sample = st.text_area("Sample of our text, for the tone (optional)",
                                     wr.style_sample, key=f"write-style-{sid}")  # fmt: skip
     notes = st.text_area(
@@ -229,8 +227,9 @@ def _new_article(search: Search, sid: int) -> None:
         PromptOptions(
             language=language, keyword=keyword, template=template, words=int(words),
             add_sources=add_sources, notes=notes, angle=angle, research=research,
-            max_searches=int(max_searches), seo_keys=seo_keys, key_terms=brief.key_terms[:12],
-            company=Company(about=about, author=author, cases=cases, style_sample=style_sample),
+            max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
+            company=Company(about=about, strengths=strengths, author=author, cases=cases,
+                            style_sample=style_sample),
             meta=wr.meta, faq=wr.faq,
         )
     )  # fmt: skip
@@ -321,160 +320,10 @@ with tab_new:
     _new_article(search, sid)
 
 
-def _rewrite_box(d: Draft, search: Search, sid: int) -> None:
-    """Comments → Claude rewrites the draft → saved as a new version (the old one stays)."""
-    assert d.id is not None
-    with st.form(key=f"rewrite-form-{d.id}"):
-        comments = st.text_area(
-            "Your comments", height=160,
-            placeholder="напр.: Скороти вступ до 2 речень. У розділі про строки додай таблицю. "
-            "Тон більш простий, звертайся на «ви». Прибери абзац про штрафи ТЦК.",
-        )  # fmt: skip
-        with_sources = st.checkbox(
-            "Give Claude the sources again (only if your comments ask for new facts; costs more)"
-        )
-        go = st.form_submit_button("✍️ Rewrite with Claude", type="primary", disabled=not api_key)
-    if not go:
-        st.caption("The new version is saved as a separate draft; this one is kept.")
-        return
-    if not comments.strip():
-        st.warning("Write at least one comment.")
-        return
-    assert api_key
-    sources = article_sources(engine(), d.source_ids)
-    brief = build_brief(d.keyword, sources) if with_sources else None
-    article = (
-        f"Meta title: {d.meta_title}\nMeta description: {d.meta_description}\n\n{d.markdown}"
-        if d.meta_title or d.meta_description
-        else d.markdown
-    )
-    stream = ArticleStream(
-        make_client(api_key), model=cfg.writer.model, effort=cfg.writer.effort,
-        max_tokens=cfg.writer.max_tokens,
-        system=build_revision_prompt(d.language, cfg.writer.meta, with_sources),
-        user=build_revision_message(article, comments, brief, cfg.writer.max_words_per_source),
-    )  # fmt: skip
-    st.info("Claude is rewriting the article. This usually takes 1–2 minutes.")
-    try:
-        with st.container(border=True):
-            st.write_stream(stream)
-    except WriterError as e:
-        st.error(str(e))
-        return
-    result = stream.result
-    if result is None or not result.text:
-        st.error("Claude returned no text. Try again.")
-        return
-    new = save_draft(
-        engine(), cfg, search,
-        Draft(
-            search_id=sid, keyword=d.keyword, language=d.language, template=d.template,
-            notes=d.notes, angle=d.angle, model=result.model, source_ids=d.source_ids,
-            markdown=result.text, input_tokens=result.input_tokens,
-            output_tokens=result.output_tokens, cost_usd=result.cost_usd,
-            revision_of=d.id, comments=comments,
-        ),
-        sources,
-    )  # fmt: skip
-    o = new.originality
-    st.success(
-        f"New version saved as {Path(new.path or '').name} · cost ${result.cost_usd:.2f} · "
-        f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%)"
-    )
-    md_path = Path(new.path or "")
-    if md_path.with_suffix(".docx").exists():
-        st.download_button(
-            "⬇️ Download .docx", md_path.with_suffix(".docx").read_bytes(),
-            file_name=md_path.with_suffix(".docx").name, on_click="ignore", type="primary",
-            key=f"dl-new-{new.id}",
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        )  # fmt: skip
-    st.caption("Reload the page to see the new version at the top of the Drafts list.")
-
-
 # --------------------------------------------------------------------------- drafts
 with tab_drafts:
     if not drafts:
         st.write("No drafts for this search yet.")
+    st.caption("All drafts from every search are on the **Drafts** page in the sidebar.")
     for d in drafts:
-        o = d.originality or {}
-        label = (
-            f"#{d.id} · {d.title or d.keyword} · {d.language} · {d.created_at.astimezone():%Y-%m-%d %H:%M} · "
-            f"{VERDICT.get(str(o.get('verdict')), '?').split(':')[0]}"
-            + (f" · rewrite of #{d.revision_of}" if d.revision_of else "")
-        )
-        with st.expander(label):
-            st.caption(
-                f"{d.template} · {MODELS.get(d.model, (d.model,))[0]} · "
-                f"{o.get('words', 0)} words · cost ${d.cost_usd:.2f} · {len(d.source_ids)} sources"
-                f" · {d.searches} web searches"
-            )
-            if d.search_queries or d.found_pages:
-                with st.popover("🔎 Research: searches and pages used"):
-                    if d.search_queries:
-                        st.markdown("**Searches:**  \n" + "  \n".join(d.search_queries))
-                    if d.found_pages:
-                        st.markdown("**Pages:**")
-                        for page in d.found_pages:
-                            st.markdown(
-                                f"- [{page.get('title') or page.get('url')}]({page.get('url')})"
-                            )
-            if d.meta_title or d.meta_description:
-                st.markdown(
-                    f"**Meta title** ({len(d.meta_title)} chars): {d.meta_title}  \n"
-                    f"**Meta description** ({len(d.meta_description)} chars): "
-                    f"{d.meta_description}"
-                )
-            st.markdown(
-                f"**Originality:** {VERDICT.get(str(o.get('verdict')), 'not checked')}  \n"
-                f"Max overlap with one source: **{o.get('max_percent', 0)}%** "
-                f"(limit {cfg.writer.max_overlap_percent:g}%) · with all sources: "
-                f"{o.get('total_percent', 0)}%"
-            )
-            per = o.get("per_source") or []
-            if per:
-                st.dataframe(
-                    pd.DataFrame(per)[["n", "percent", "title", "url"]],
-                    hide_index=True, width="stretch",
-                )  # fmt: skip
-            passages = o.get("passages") or []
-            if passages:
-                st.markdown("**Phrases repeated word for word from sources:**")
-                for p in passages:
-                    st.markdown(f"> {p}")
-            view, edit, redo = st.tabs(["Preview", "Edit", "✍️ Rewrite with my comments"])
-            with redo:
-                _rewrite_box(d, search, sid)
-            with view:
-                st.markdown(d.markdown)
-            with edit:
-                new_md = st.text_area(
-                    "Markdown", d.markdown, height=500, key=f"draft-md-{d.id}",
-                    label_visibility="collapsed",
-                )  # fmt: skip
-                if st.button("💾 Save edits and re-check", key=f"draft-save-{d.id}"):
-                    d.markdown = new_md
-                    save_draft(engine(), cfg, search, d, article_sources(engine(), d.source_ids))
-                    st.toast("Saved and re-checked")
-                    st.rerun()
-            c1, c2, c3, c4 = st.columns(4)
-            md_path = Path(d.path) if d.path else None
-            if md_path and md_path.exists():
-                c1.download_button(
-                    "⬇️ .md", md_path.read_bytes(), file_name=md_path.name,
-                    mime="text/markdown", key=f"dl-md-{d.id}", on_click="ignore",
-                )  # fmt: skip
-                docx = md_path.with_suffix(".docx")
-                if docx.exists():
-                    c2.download_button(
-                        "⬇️ .docx", docx.read_bytes(), file_name=docx.name,
-                        key=f"dl-docx-{d.id}", on_click="ignore",
-                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    )  # fmt: skip
-                if c3.button("📂 Show in Finder", key=f"finder-{d.id}"):
-                    open_in_finder(md_path, reveal=True)
-            if c4.button("Remove from list", key=f"rm-draft-{d.id}",
-                         help="Removes it from the app; the files stay on disk."):  # fmt: skip
-                assert d.id is not None
-                delete_draft(engine(), d.id)
-                st.rerun()
+        render_draft(d, search)

@@ -101,6 +101,8 @@ class Brief:
     facts: list[tuple[str, int]]  # (sentence with a number, source n)
     key_terms: list[str]
     target_words: int
+    # Phrases (2–3 words) several sources use: LSI / semantically related wording.
+    lsi_phrases: list[str] = field(default_factory=list)
 
 
 def _words(text: str) -> list[str]:
@@ -224,6 +226,63 @@ def _key_terms(sources: list[Source], keyword: str, limit: int = 20) -> list[str
     return [forms[st].most_common(1)[0][0] for st in ranked[:limit]]
 
 
+_LSI_WORD_RE = re.compile(r"[^\W\d_]+(?:[-'’ʼ][^\W\d_]+)*", re.UNICODE)
+_EDGE_STOP = set(
+    _wordlist(
+        "під над між без для при про через по до на за від із зі як так те той під час "
+        "под над между без для при про через по до на за от из как так то тот"
+    )
+)
+
+
+def _lsi_phrases(sources: list[Source], keyword: str, limit: int = 20) -> list[str]:
+    """2–3-word phrases that several sources use, e.g. «розклад хвороб», «вища ВЛК».
+
+    Phrases may not start or end with a stopword, and the ones that only repeat the keyword
+    are left out (the keyword is handled separately).
+    """
+    kw = _content_stems(keyword)
+    df: Counter[tuple[str, ...]] = Counter()
+    tf: Counter[tuple[str, ...]] = Counter()
+    forms: dict[tuple[str, ...], Counter[str]] = defaultdict(Counter)
+    for src in sources:
+        seen: set[tuple[str, ...]] = set()
+        for sent in _sentences(src.text):
+            words = _LSI_WORD_RE.findall(sent.lower().replace("’", "'"))
+            for n in (2, 3):
+                for i in range(len(words) - n + 1):
+                    gram = words[i : i + n]
+                    if {gram[0], gram[-1]} & (STOPWORDS | _EDGE_STOP):
+                        continue
+                    if any(len(w) < 3 for w in (gram[0], gram[-1])) or gram[0] in _TERM_STOP:
+                        continue
+                    key = tuple(stem(w) for w in gram)
+                    if set(key) <= kw:
+                        continue
+                    tf[key] += 1
+                    forms[key][" ".join(gram)] += 1
+                    seen.add(key)
+        df.update(seen)
+    need = 2 if len(sources) <= 4 else 3
+    ranked = sorted(
+        (k for k, n in df.items() if n >= need), key=lambda k: (-df[k], -tf[k], -len(k))
+    )
+    out: list[tuple[str, ...]] = []
+    seen_rough: set[tuple[str, ...]] = set()
+    for k in ranked:
+        # Skip a phrase that is part of (or contains) one already chosen, or the same words
+        # in another grammatical case («виключення з …» / «виключенням з …»).
+        joined = " ".join(k)
+        rough = tuple(w[:5] for w in k)
+        if rough in seen_rough or any(joined in " ".join(o) or " ".join(o) in joined for o in out):
+            continue
+        seen_rough.add(rough)
+        out.append(k)
+        if len(out) >= limit:
+            break
+    return [forms[k].most_common(1)[0][0] for k in out]
+
+
 def build_brief(keyword: str, sources: list[Source]) -> Brief:
     outline = _cluster_headings(sources)
     words = [s.word_count for s in sources if s.word_count]
@@ -237,6 +296,7 @@ def build_brief(keyword: str, sources: list[Source]) -> Brief:
         questions=_questions(sources),
         facts=_facts(sources),
         key_terms=_key_terms(sources, keyword),
+        lsi_phrases=_lsi_phrases(sources, keyword),
         target_words=target,
     )
 
@@ -261,6 +321,8 @@ def render_brief(brief: Brief) -> str:
     if brief.facts:
         out += ["", "## Facts and numbers (check before publishing)"]
         out += [f"- {f} ([{n}])" for f, n in brief.facts]
+    if brief.lsi_phrases:
+        out += ["", "## Related phrases (LSI) several sources use", ", ".join(brief.lsi_phrases)]
     if brief.key_terms:
         out += ["", "## Terms most sources use", ", ".join(brief.key_terms)]
     out += ["", "## Sources"]

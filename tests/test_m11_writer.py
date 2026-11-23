@@ -83,7 +83,7 @@ def test_prompt_contains_rules_template_and_sources() -> None:
     sys_uk = build_system_prompt(
         PromptOptions(language="uk", keyword="кава", template="Інструкція", words=1200,
                       add_sources=False, notes="Тон дружній", seo_keys=["кава", "помел кави"],
-                      key_terms=["турка"])
+                      lsi=["мідна турка", "дрібний помел"])
     )  # fmt: skip
     assert "статтю українською" in sys_uk and "≈ 1200 слів" in sys_uk
     assert "Інструкція" in sys_uk and "Тон дружній" in sys_uk
@@ -94,7 +94,9 @@ def test_prompt_contains_rules_template_and_sources() -> None:
         "Додаткові ключі — кожен 1–2 рази там, де доречно (відмінки можна змінювати): кава"
         not in sys_uk
     )
-    assert "турка" in sys_uk and "Meta title" in sys_uk and "Часті питання" in sys_uk
+    assert "мідна турка, дрібний помел" in sys_uk and "семантично близькі" in sys_uk
+    assert "органічно" in sys_uk and "Унікальність" in sys_uk and "«це не X, це Y»" in sys_uk
+    assert "Meta title" in sys_uk and "Часті питання" in sys_uk
     assert "кейсів компанії не надано" in sys_uk  # never invent "our practice"
     sys_ru = build_system_prompt(
         PromptOptions(language="ru", keyword="кофе", template="", words=800, add_sources=True,
@@ -110,10 +112,13 @@ def test_prompt_contains_rules_template_and_sources() -> None:
 
 def test_prompt_company_author_cases() -> None:
     co = Company(about="Юридична компанія «Моє Право»", author="Адвокат Іван Петренко",
+                 strengths="Лише військове право",
                  cases="Клієнта визнали непридатним…", style_sample="Ми пишемо просто.")  # fmt: skip
     p = build_system_prompt(PromptOptions(language="uk", keyword="ВЛК", template="", words=900,
                                           add_sources=False, company=co))  # fmt: skip
     assert "«Моє Право»" in p and "закликом звернутися до нас" in p
+    assert "## Як наша компанія допоможе" in p and "Наші сильні сторони:\nЛише військове право" in p
+    assert "без гарантій результату" in p and "«№1»" in p
     assert "Автор: Адвокат Іван Петренко" in p and "Клієнта визнали непридатним" in p
     assert "<sample>" in p and "кейсів компанії не надано" not in p
 
@@ -339,6 +344,7 @@ def test_prompt_research_and_angle_sections() -> None:
         PromptOptions(language="uk", keyword="x", template="", words=900, add_sources=False)
     )
     assert "web_search" not in plain and "Кут подачі" not in plain
+    assert "Як наша компанія допоможе" not in plain  # no company description, no section
 
 
 def test_shorten_sources_and_cache_pricing() -> None:
@@ -387,3 +393,13 @@ def test_revision_prompt_and_message() -> None:
     m2 = build_revision_message("# Стаття", "Додай факти", brief, 1500)
     assert "<sources>" in m2 and "Напиши статтю." not in m2
     assert m2.rstrip().endswith("Перепиши статтю відповідно до коментарів.")
+
+
+def test_brief_lsi_phrases() -> None:
+    a = _src(
+        1, "Військово-лікарська комісія видала довідку. Розклад хвороб визначає придатність.", []
+    )
+    b = _src(2, "Розклад хвороб змінено. Військово-лікарська комісія працює під час війни.", [])
+    lsi = build_brief("влк", [a, b]).lsi_phrases
+    assert "розклад хвороб" in lsi and "військово-лікарська комісія" in lsi
+    assert not any(p.startswith("під ") for p in lsi)

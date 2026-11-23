@@ -114,6 +114,10 @@ Claude is told to write in its own words, use only facts from the sources, ignor
 
 Every article starts with a **«Коротко про головне»** block (key takeaways), uses your **SEO keys** (one per line on the Write page), and comes with a **Meta title and description** (shown on the Drafts tab, saved in the .md front matter and at the top of the .docx). For E-E-A-T, fill in **Settings → Writing (Claude) → Company, author and cases**: the company description (prefilled for «Моє Право»), the author/expert, and real cases from your practice. Claude uses cases only as written and never invents them; without cases it doesn't claim "our practice".
 
+**Drafts page:** every article written with Claude, from all searches, newest first, with search, language and originality filters and the total cost. Each draft can be read, edited, rewritten with your comments and downloaded there too.
+
+**How the company is presented:** each article gets a section on how «Моє Право» helps in the reader's exact situation (3–5 concrete steps) with your strengths from **Settings → Writing → Our strengths**. Claude names only services and strengths you wrote, and follows advocate ethics: no guaranteed results, no "найкращі", no comparisons with other lawyers.
+
 **Rewrite with your comments:** on the **Drafts** tab, open a draft → **✍️ Rewrite with my comments**, write what to change (e.g. «Скороти вступ», «додай таблицю строків», «простіший тон») and press **Rewrite with Claude**. The result is saved as a new version (`#2 · … · rewrite of #1`) with its own .docx; the original stays. Only the draft and your comments are sent (≈ $0.03–0.08 on Sonnet); tick *Give Claude the sources again* when your comments ask for new facts.
 
 Edit the article types in **Settings → Writing (Claude)**: each template is a name plus instructions (four Ukrainian templates are included: SEO article, how-to, review/comparison, short news). The model (Opus 5.5, Sonnet 5.5 or Haiku 5.5), effort, source limit and originality limit are set there too. The **Prompt** expander on the Write page shows exactly what is sent, so you can also copy it into claude.ai by hand.

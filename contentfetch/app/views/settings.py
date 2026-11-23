@@ -339,6 +339,12 @@ with tabs[6]:
     wr.max_searches = c2.number_input("Max searches per article", 1, 20, wr.max_searches)
     st.markdown("**Company, author and cases** (used in every article; editable per article)")
     wr.company_about = st.text_area("About the company (for the call to action)", wr.company_about)
+    wr.strengths = st.text_area(
+        'Our strengths (only true, checkable things; no guarantees or "the best")',
+        wr.strengths,
+        placeholder="напр.: адвокати, які спеціалізуються лише на військовому праві; "
+        "онлайн-консультації по всій Україні; супровід від скарги до суду",
+    )
     wr.author = st.text_input(
         "Author / expert", wr.author,
         placeholder="Адвокат …, … років практики у військовому праві",

@@ -194,6 +194,8 @@ class WriterConfig(BaseModel):
         "ВЛК, ТЦК, мобілізація, відстрочки, звільнення з військової служби, оскарження рішень "
         "у суді."
     )
+    # What makes us different (only true, checkable things: no guarantees, no "the best").
+    strengths: str = ""
     author: str = ""  # e.g. "Адвокат Іван Петренко, 8 років практики у військовому праві"
     cases: str = ""  # real examples of our work, one per paragraph
     style_sample: str = ""  # a paragraph from our site, for the tone
