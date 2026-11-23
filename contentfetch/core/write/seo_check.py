@@ -1,0 +1,126 @@
+"""SEO checklist for a draft (no AI): what is right, what to fix, and a 0–100 score."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from contentfetch.core.rank.text import tokenize
+
+_H = re.compile(r"^(#{1,6})\s+(.+)$", re.M)
+_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+TAKEAWAYS = ("коротко про головне", "коротко о главном", "key takeaways")
+FAQ = ("часті питання", "частые вопросы", "faq", "поширені запитання")
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool  # True = passed
+    detail: str
+    weight: int = 1
+    fix: str = ""  # an instruction for Claude when it fails
+
+
+def _stems(text: str) -> set[str]:
+    return {w for w in tokenize(text, drop_stopwords=True) if len(w) > 1}
+
+
+def _has_key(text: str, keyword: str, share: float = 0.75) -> bool:
+    words = _stems(keyword)
+    return bool(words) and len(words & _stems(text)) >= share * len(words)
+
+
+def _count_key(text: str, keyword: str) -> int:
+    """Sentences that contain (most of) the keyword: a density measure tolerant of cases."""
+    return sum(1 for s in re.split(r"(?<=[.!?…])\s+|\n+", text) if _has_key(s, keyword))
+
+
+def check_draft(
+    markdown: str,
+    keyword: str,
+    meta_title: str = "",
+    meta_description: str = "",
+    seo_keys: list[str] | None = None,
+    lsi: list[str] | None = None,
+    company: str = "",
+    site_url: str = "",
+) -> list[Check]:
+    md = markdown.strip()
+    heads = [(len(m.group(1)), m.group(2).strip()) for m in _H.finditer(md)]
+    h1 = [t for lvl, t in heads if lvl == 1]
+    h2 = [t for lvl, t in heads if lvl == 2]
+    body = _H.sub("", md)
+    words = len(body.split())
+    first100 = " ".join(body.split()[:100])
+    checks: list[Check] = []
+    add = checks.append
+
+    add(Check("One H1", len(h1) == 1, f"{len(h1)} H1 headings", 2,
+              "Залиш рівно один заголовок H1 на початку статті."))  # fmt: skip
+    add(Check("Main keyword in H1", bool(h1) and _has_key(h1[0], keyword), h1[0] if h1 else "—", 3,
+              f"Додай головний ключ «{keyword}» у заголовок H1 природно."))  # fmt: skip
+    add(Check("Main keyword in the first 100 words", _has_key(first100, keyword), "", 2,
+              f"Вжий головний ключ «{keyword}» у перших 100 словах (у «Коротко про головне» або першому абзаці)."))  # fmt: skip
+    in_h2 = sum(1 for t in h2 if _has_key(t, keyword, 0.6))
+    add(Check("Main keyword in 1–2 H2", 1 <= in_h2 <= 3, f"{in_h2} of {len(h2)} H2", 1,
+              "Вжий головний ключ (або близьку форму) в одному-двох підзаголовках H2."))  # fmt: skip
+    n = _count_key(body, keyword)
+    per = words / n if n else 0
+    dens_ok = n > 0 and 120 <= per <= 450
+    add(Check("Keyword density", dens_ok,
+              f"{n} times in {words} words (≈ once per {per:.0f} words; aim 200–300)" if n else "not used in the text",
+              2, "Вирівняй частоту головного ключа: приблизно раз на 200–300 слів, без переспаму."))  # fmt: skip
+    add(Check("Headings structure", len(h2) >= 3, f"{len(h2)} H2", 1,
+              "Розбий статтю на щонайменше 3 розділи H2 з конкретними підзаголовками."))  # fmt: skip
+    low = md.lower()
+    add(Check("«Коротко про головне» block", any(t in low for t in TAKEAWAYS), "", 2,
+              "Додай одразу після H1 блок «Коротко про головне» з 3–5 пунктами."))  # fmt: skip
+    add(Check("FAQ block", any(t in low for t in FAQ), "", 1,
+              "Додай наприкінці блок «Часті питання» з 3–5 питаннями й короткими відповідями."))  # fmt: skip
+    if company:
+        name = re.search(r"«([^»]+)»", company)
+        brand = name.group(1).lower() if name else ""
+        add(Check("How we help section", bool(brand) and brand in low, brand or "—", 1,
+                  "Додай розділ H2 про те, як наша компанія допоможе в цій ситуації."))  # fmt: skip
+    add(Check("Meta title ≤ 60 chars with the keyword",
+              0 < len(meta_title) <= 60 and _has_key(meta_title, keyword, 0.6),
+              f"{len(meta_title)} chars" if meta_title else "missing", 2,
+              f"Напиши Meta title до 60 символів із головним ключем «{keyword}»."))  # fmt: skip
+    add(Check("Meta description 120–155 chars", 120 <= len(meta_description) <= 160,
+              f"{len(meta_description)} chars" if meta_description else "missing", 1,
+              "Напиши Meta description на 120–155 символів: користь для читача і заклик."))  # fmt: skip
+    if seo_keys:
+        used = [k for k in seo_keys if _has_key(md, k, 0.8)]
+        add(Check("Extra SEO keys used", len(used) >= 0.7 * len(seo_keys),
+                  f"{len(used)} of {len(seo_keys)}", 1,
+                  "Природно вплети додаткові ключі, яких бракує: "
+                  + "; ".join(k for k in seo_keys if k not in used)))  # fmt: skip
+    if lsi:
+        used_lsi = [p for p in lsi if _has_key(md, p, 1.0)]
+        add(Check("LSI phrases used", len(used_lsi) >= 0.4 * len(lsi),
+                  f"{len(used_lsi)} of {len(lsi)}", 1,
+                  "Природно вжий більше LSI-фраз: "
+                  + ", ".join(p for p in lsi if p not in used_lsi)[:600]))  # fmt: skip
+    links = _LINK.findall(md)
+    if site_url:
+        host = re.sub(r"^https?://(www\.)?", "", site_url).strip("/")
+        internal = [u for _, u in links if host and host in u]
+        add(Check("Internal links (2+)", len(internal) >= 2, f"{len(internal)} links to our site", 1,
+                  "Додай 2–4 внутрішні посилання на наші сторінки з природними анкорами."))  # fmt: skip
+    add(Check("Length 800+ words", words >= 800, f"{words} words", 1,
+              "Розшир статтю до щонайменше 800 слів за рахунок корисної конкретики."))  # fmt: skip
+    long_paras = sum(1 for p in body.split("\n\n") if len(p.split()) > 120)
+    add(Check("Short paragraphs", long_paras == 0, f"{long_paras} paragraphs over 120 words", 1,
+              "Розбий довгі абзаци на короткі (2–4 речення)."))  # fmt: skip
+    return checks
+
+
+def score(checks: list[Check]) -> int:
+    total = sum(c.weight for c in checks) or 1
+    return round(100 * sum(c.weight for c in checks if c.ok) / total)
+
+
+def fix_instructions(checks: list[Check]) -> str:
+    """Comments for the rewrite flow: one line per failed check."""
+    return "\n".join(f"- {c.fix}" for c in checks if not c.ok and c.fix)

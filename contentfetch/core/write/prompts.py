@@ -62,6 +62,7 @@ class PromptOptions:
     seo_keys: list[str] = field(default_factory=list)
     key_terms: list[str] = field(default_factory=list)
     lsi: list[str] = field(default_factory=list)  # related phrases several sources use
+    internal_links: list[tuple[str, str]] = field(default_factory=list)  # (title, url) of ours
     company: Company = field(default_factory=Company)
     meta: bool = True  # ask for Meta title / Meta description
     faq: bool = True  # FAQ block
@@ -170,6 +171,14 @@ def build_system_prompt(o: PromptOptions) -> str:
         else "",
     ]
     add("\n## SEO і семантика\n" + _bullets(seo))
+    if o.internal_links:
+        add(
+            "\n## Внутрішні посилання\n"
+            "Додай 2–4 посилання на наші сторінки там, де вони справді доречні, як Markdown-"
+            "посилання з природним анкором у реченні (не «тут», не «за посиланням», не списком "
+            "наприкінці). Не змінюй адреси.\n"
+            + "\n".join(f"- {title}: {url}" for title, url in o.internal_links)
+        )
 
     eeat = [
         "Досвід: вплети наші кейси (нижче) як реальні приклади з практики. Пиши про них лише "
@@ -392,3 +401,32 @@ def build_revision_message(article: str, comments: str, brief: Brief | None = No
               "<comments>", comments.strip(), "</comments>", "",
               "Перепиши статтю відповідно до коментарів."]  # fmt: skip
     return "\n".join(parts)
+
+
+def build_translation_prompt(target: str, keyword: str, meta: bool = True) -> str:
+    """Adapt a finished article into another language (not word-for-word)."""
+    lang_name, lang_rules, takeaways, _ = LANGUAGES.get(
+        target, (target, "", "Key takeaways", "Sources")
+    )
+    return (
+        f"Ти — досвідчений редактор. Адаптуй статтю {lang_name} для читачів в Україні.\n\n"
+        "## Правила\n"
+        + _bullets(
+            [
+                "Це адаптація, а не дослівний переклад: природні для мови формулювання, порядок "
+                "слів і терміни, як їх реально шукають і вживають.",
+                f"Головний ключ цією мовою: «{keyword}» — у H1, у блоці «{takeaways}» або першому "
+                "абзаці, в одному-двох H2"
+                + (" і в Meta title" if meta else "")
+                + "; змінюй відмінки природно.",
+                "Збережи структуру, усі факти, цифри, дати, назви й номери нормативних актів, "
+                "посилання та заклик до дії. Назви українських актів і органів залишай "
+                "офіційними, за потреби з поясненням.",
+                "Нічого не додавай і не прибирай за змістом.",
+                lang_rules,
+            ]
+        )
+        + "\n\n## Формат відповіді\n- "
+        + ("Meta title, Meta description, потім стаття" if meta else "Стаття")
+        + " в Markdown: один H1 (# …), H2/H3.\n- Виведи лише статтю, без коментарів.\n"
+    )

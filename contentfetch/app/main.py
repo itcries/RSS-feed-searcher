@@ -22,10 +22,13 @@ PAGES = Path(__file__).parent / "views"
 nav = st.navigation(
     [
         st.Page(PAGES / "keywords.py", title="Keyword Research", icon="🔑"),
+        st.Page(PAGES / "plan.py", title="Content Plan", icon="📅"),
         st.Page(PAGES / "new_search.py", title="New Search", icon="🔎", default=True),
         st.Page(PAGES / "results.py", title="Results", icon="📊"),
         st.Page(PAGES / "write.py", title="Write Article", icon="✍️"),
         st.Page(PAGES / "drafts.py", title="Drafts", icon="📝"),
+        st.Page(PAGES / "ranks.py", title="Rank Tracking", icon="📈"),
+        st.Page(PAGES / "competitors.py", title="Site & Competitors", icon="🥊"),
         st.Page(PAGES / "library.py", title="Library", icon="📚"),
         st.Page(PAGES / "export.py", title="Export", icon="📦"),
         st.Page(PAGES / "batch.py", title="Batch Mode", icon="🗂️"),

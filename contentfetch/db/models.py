@@ -44,6 +44,7 @@ class JobKind(StrEnum):
     SEARCH = "search"  # discovery -> fetch/extract -> rank (-> save if auto_save)
     SAVE = "save"  # save selected articles
     RERUN = "rerun"  # re-run a single stage (payload["stage"])
+    PLAN = "plan"  # content plan item: search → write a draft (payload["plan_item_id"])
 
 
 class Batch(SQLModel, table=True):
@@ -216,6 +217,13 @@ class Draft(SQLModel, table=True):
     found_pages: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSON))
     meta_title: str = ""
     meta_description: str = ""
+    seo_keys: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    lsi: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    plan_item_id: int | None = None
+    status: str = "draft"  # draft / reviewed / published (set by the user)
+    fresh_checked_at: datetime | None = None  # last legal freshness check
+    fresh_status: str = ""  # "ok" | "update" | "error"
+    fresh_notes: str = Field(default="", sa_column=Column(Text))
     revision_of: int | None = None  # draft this version was rewritten from
     comments: str = Field(default="", sa_column=Column(Text))  # the client's comments
 
@@ -229,3 +237,58 @@ class KeywordResearch(SQLModel, table=True):
     deep: bool = False
     keywords: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
     errors: int = 0
+
+
+class SitePage(SQLModel, table=True):
+    """A page of our site or a competitor's, read from its sitemap."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    site: str = Field(index=True)  # domain
+    own: bool = Field(default=False, index=True)  # True = our site
+    url: str = Field(index=True)
+    title: str = ""
+    h1: str = ""
+    description: str = ""
+    lastmod: str = ""
+    fetched_at: datetime = Field(default_factory=utcnow)
+
+
+class PlanItem(SQLModel, table=True):
+    """One article in the content plan (usually one keyword cluster)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    research_id: int | None = None
+    language: str = "uk"
+    main_keyword: str
+    keywords: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    popularity: float = 0.0
+    difficulty: float | None = None
+    opportunity: float | None = None
+    priority: int = 0  # lower = sooner
+    status: str = Field(default="planned", index=True)
+    existing_url: str = ""  # a page of ours that already covers it
+    search_id: int | None = None
+    draft_id: int | None = None
+    error: str = ""
+    notes: str = Field(default="", sa_column=Column(Text))
+    batch: str = ""  # the "write next N" run this item was written in (for the cost limit)
+
+
+class TrackedKeyword(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    keyword: str = Field(index=True)
+    language: str = "uk"
+    added_at: datetime = Field(default_factory=utcnow)
+    active: bool = True
+
+
+class RankCheck(SQLModel, table=True):
+    """Position of our site for a tracked keyword on a given day (None = not in the top N)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    keyword_id: int = Field(foreign_key="trackedkeyword.id", index=True)
+    checked_at: datetime = Field(default_factory=utcnow, index=True)
+    position: int | None = None
+    url: str = ""
+    error: str = ""

@@ -97,6 +97,8 @@ class Fetcher:
         self.limiter = DomainRateLimiter(cfg.per_domain_delay_seconds)
         self.robots = RobotsChecker(self.client, cfg.user_agent, self.limiter.wait)
         self.sem = asyncio.Semaphore(cfg.concurrency)
+        # Extra content types to accept (the site indexer adds XML/text for sitemaps).
+        self.accept_extra: tuple[str, ...] = ()
 
     async def __aenter__(self) -> Fetcher:
         return self
@@ -108,6 +110,8 @@ class Fetcher:
     def _accepts(self, content_type: str) -> bool:
         ct = content_type.lower()
         if ct.startswith(_HTML_TYPES) or ct == "":
+            return True
+        if self.accept_extra and ct.startswith(self.accept_extra):
             return True
         return self.cfg.enable_pdf and ct.startswith(_PDF_TYPE)
 

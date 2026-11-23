@@ -55,6 +55,13 @@ _ADDED_COLUMNS = [
     ("draft", "meta_description", "VARCHAR NOT NULL DEFAULT ''"),
     ("draft", "revision_of", "INTEGER"),
     ("draft", "comments", "TEXT DEFAULT ''"),
+    ("draft", "seo_keys", "JSON DEFAULT '[]'"),
+    ("draft", "lsi", "JSON DEFAULT '[]'"),
+    ("draft", "plan_item_id", "INTEGER"),
+    ("draft", "status", "VARCHAR NOT NULL DEFAULT 'draft'"),
+    ("draft", "fresh_checked_at", "DATETIME"),
+    ("draft", "fresh_status", "VARCHAR NOT NULL DEFAULT ''"),
+    ("draft", "fresh_notes", "TEXT DEFAULT ''"),
 ]
 
 

@@ -17,7 +17,10 @@ from contentfetch.core.difficulty import opportunity
 from contentfetch.core.jobs.queue import enqueue
 from contentfetch.core.keywords import INTENT_LABELS, research
 from contentfetch.core.pipeline import create_search
-from contentfetch.db.models import KeywordResearch
+from contentfetch.core.plan import add_items as add_plan_items
+from contentfetch.core.ranktrack import add_keywords as add_tracked
+from contentfetch.core.sites import covering_page, site_pages
+from contentfetch.db.models import KeywordResearch, PlanItem
 
 MAX_QUERIES_PER_SEARCH = 30
 MAX_DIFFICULTY_CHECKS = 30
@@ -103,6 +106,13 @@ if df.empty:
 for c, default in (("difficulty", float("nan")), ("kd_label", ""), ("opportunity", float("nan"))):
     if c not in df.columns:
         df[c] = default
+# Our existing pages that already cover a keyword (needs the site indexed).
+our_pages = site_pages(engine(), own=True)
+df["on_our_site"] = (
+    [(m.url if (m := covering_page(k, our_pages)) else "") for k in df["keyword"]]
+    if our_pages
+    else ""
+)
 
 checked = df["difficulty"].notna()
 m1, m2, m3, m4, m5 = st.columns(5)
@@ -145,7 +155,8 @@ tab_list, tab_clusters, tab_serp = st.tabs(
 )
 with tab_list:
     table = view[["keyword", "popularity", "difficulty", "kd_label", "opportunity", "intent",
-                  "question", "cluster", "words", "language", "hits", "best_position"]].copy()  # fmt: skip
+                  "question", "cluster", "on_our_site", "words", "language", "hits",
+                  "best_position"]].copy()  # fmt: skip
     table.insert(0, "select", False)
     edited = st.data_editor(
         table, key=f"kw-table-{run.id}", hide_index=True, width="stretch", height=480,
@@ -167,6 +178,10 @@ with tab_list:
                 "competition score highest.",
             ),
             "intent": st.column_config.TextColumn("Intent"),
+            "on_our_site": st.column_config.LinkColumn(
+                "Already on our site", help="Our page whose title already covers this keyword "
+                "(index your site on «Site & Competitors»). Writing another one would compete with it.",
+            ),
             "question": st.column_config.CheckboxColumn("Question"),
             "cluster": st.column_config.TextColumn("Topic cluster", width="medium"),
             "hits": st.column_config.NumberColumn("Seen", help="How many expansions returned it"),
@@ -275,11 +290,25 @@ if c1.button("🔎 Create a search from selected", type="primary", disabled=not 
     if len(use) > MAX_QUERIES_PER_SEARCH:
         st.warning(f"Only the first {MAX_QUERIES_PER_SEARCH} keywords were used.")
     st.switch_page("views/results.py")
+c4, c5 = st.columns(2)
+if c4.button("📅 Add selected to the content plan", disabled=not use,
+             help="Each selected keyword becomes one planned article."):  # fmt: skip
+    lang_of = {r["keyword"]: r for r in run.keywords}
+    items = [
+        PlanItem(research_id=run.id, language=lang_of.get(k, {}).get("language", "uk"),
+                 main_keyword=k, keywords=[k], popularity=float(lang_of.get(k, {}).get("popularity") or 0))
+        for k in use
+    ]  # fmt: skip
+    add_plan_items(engine(), items)
+    st.success(f"Added {len(items)} article(s) to the Content Plan.")
+if c5.button("📈 Track positions of selected", disabled=not use):
+    n = add_tracked(engine(), use, next(iter(run.seeds)) if run.seeds else "uk")
+    st.success(f"Tracking {n} new keyword(s) on the Rank Tracking page.")
 with c2.popover("📋 Copy as SEO keys", disabled=not use):
     st.caption("Copy (icon at top right) and paste into SEO keys on the Write Article page.")
     st.code("\n".join(use), language=None)
 csv = (
-    view.drop(columns=["sources", "kd_top"], errors="ignore")
+    view.drop(columns=["sources", "kd_top", "select"], errors="ignore")
     .to_csv(index=False)
     .encode("utf-8-sig")
 )

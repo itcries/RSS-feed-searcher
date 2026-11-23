@@ -33,6 +33,7 @@ from contentfetch.core.write.prompts import (
     build_system_prompt,
     build_user_message,
 )
+from contentfetch.core.write.service import internal_links
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
 
 st.title("✍️ Write Article")
@@ -223,11 +224,19 @@ def _new_article(search: Search, sid: int) -> None:
             "Download brief (.md)", brief_md, file_name="brief.md", mime="text/markdown"
         )
 
+    links = internal_links(
+        engine(), cfg, f"{keyword} " + " ".join(i.heading for i in brief.outline[:10])
+    )
+    if links:
+        with st.expander(f"🔗 Internal links Claude may add ({len(links)} of our pages)"):
+            for title, url in links:
+                st.markdown(f"- [{title}]({url})")
     system = build_system_prompt(
         PromptOptions(
             language=language, keyword=keyword, template=template, words=int(words),
             add_sources=add_sources, notes=notes, angle=angle, research=research,
             max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
+            internal_links=links,
             company=Company(about=about, strengths=strengths, author=author, cases=cases,
                             style_sample=style_sample),
             meta=wr.meta, faq=wr.faq,
@@ -289,6 +298,7 @@ def _new_article(search: Search, sid: int) -> None:
                 input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                 cost_usd=result.cost_usd, angle=angle, searches=result.searches,
                 search_queries=result.search_queries, found_pages=result.found_pages,
+                seo_keys=seo_keys, lsi=brief.lsi_phrases,
             ),
             sources,
         )  # fmt: skip

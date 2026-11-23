@@ -215,6 +215,19 @@ class WriterConfig(BaseModel):
     faq: bool = True  # "Часті питання" block
 
 
+class SiteConfig(BaseModel):
+    """Our website: own-site check, internal links, rank tracking, competitor gaps."""
+
+    url: str = ""  # e.g. https://moepravo.ua
+    max_pages: int = Field(400, ge=10, le=5000)  # pages read from the sitemap when indexing
+    competitors: list[str] = Field(default_factory=list)  # domains for the gap analysis
+    track_weekly: bool = True  # check positions of tracked keywords once a week
+    rank_pages: int = Field(3, ge=1, le=5)  # result pages scanned per keyword (10 each)
+    freshness_auto: bool = False  # monthly legal check of drafts (costs Claude API)
+    freshness_days: int = Field(30, ge=7, le=365)
+    batch_cost_limit: float = Field(3.0, ge=0.1, le=100)  # $ per "write next N" run
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     file: str = "~/ContentFetch/logs/contentfetch.log"
@@ -239,6 +252,7 @@ class AppConfig(BaseModel):
     rank: RankConfig = Field(default_factory=RankConfig)
     save: SaveConfig = Field(default_factory=SaveConfig)
     writer: WriterConfig = Field(default_factory=WriterConfig)
+    site: SiteConfig = Field(default_factory=SiteConfig)
     query_templates: dict[str, list[str]] = Field(
         default_factory=lambda: {"en": ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}"]}
     )
@@ -279,7 +293,9 @@ class Secrets(BaseSettings):
 
     def get(self, provider: str) -> str | None:
         """Return the key for ``provider`` or ``None`` if not configured."""
-        value: SecretStr | None = getattr(self, f"{provider}_api_key", None)
+        value: SecretStr | None = getattr(self, f"{provider}_api_key", None) or getattr(
+            self, provider, None
+        )
         if value is None:
             return None
         raw = value.get_secret_value().strip()

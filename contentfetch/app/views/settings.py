@@ -45,6 +45,7 @@ tabs = st.tabs(
         "Ranking & domains",
         "Languages",
         "Writing (Claude)",
+        "Website & competitors",
         "Maintenance",
     ]
 )
@@ -377,8 +378,44 @@ with tabs[6]:
     if new_tpls:
         wr.templates = new_tpls
 
-# --------------------------------------------------------------------------- maintenance
+# --------------------------------------------------------------------------- website
 with tabs[7]:
+    site = cfg.site
+    st.write(
+        "Your site is used to avoid writing a second article for a topic you already cover, to "
+        "add internal links to new articles, and for rank tracking. Pages are read from the "
+        "site's sitemap (robots.txt is respected)."
+    )
+    site.url = st.text_input("Your site address", site.url, placeholder="https://moepravo.ua")
+    c1, c2 = st.columns(2)
+    site.max_pages = c1.number_input("Max pages to read from a sitemap", 10, 5000, site.max_pages)
+    site.rank_pages = c2.number_input(
+        "Rank tracking depth (result pages of 10)", 1, 5, site.rank_pages
+    )
+    site.track_weekly = st.checkbox("Check positions of tracked keywords once a week",
+                                    site.track_weekly)  # fmt: skip
+    comp = st.text_area(
+        "Competitors (one domain per line) for the gap analysis",
+        "\n".join(site.competitors), placeholder="actum.com.ua\nzahist.ua",
+    )  # fmt: skip
+    site.competitors = parse_domain_list(comp)
+    st.markdown("**Legal freshness check** (Claude API with web search, ~$0.05–0.15 per article)")
+    c1, c2 = st.columns(2)
+    site.freshness_auto = c1.checkbox(
+        "Check reviewed/published drafts automatically", site.freshness_auto,
+        help="Off: check from the Drafts page with a button.",
+    )  # fmt: skip
+    site.freshness_days = c2.number_input("Every N days", 7, 365, site.freshness_days)
+    site.batch_cost_limit = st.number_input(
+        "Content plan: max $ per «Write next» run",
+        0.1,
+        100.0,
+        float(site.batch_cost_limit),
+        step=0.5,
+    )
+
+# --------------------------------------------------------------------------- maintenance
+with tabs[8]:
     with engine().connect() as conn:
         n, size = conn.execute(
             text("SELECT count(*), coalesce(sum(length(body)), 0) FROM pagecache")

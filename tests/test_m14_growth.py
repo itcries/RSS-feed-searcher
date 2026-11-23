@@ -1,0 +1,366 @@
+"""Site index, cannibalisation, internal links, competitor gaps, SEO checklist, schema,
+legal freshness, rank tracking, content plan."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import respx
+from sqlmodel import Session, select
+
+from contentfetch.config import AppConfig
+from contentfetch.core import plan, ranktrack, sites
+from contentfetch.core.write import freshness
+from contentfetch.core.write.prompts import (
+    PromptOptions,
+    build_system_prompt,
+    build_translation_prompt,
+)
+from contentfetch.core.write.schema import faq_pairs, json_ld, json_ld_script, to_html
+from contentfetch.core.write.seo_check import check_draft, fix_instructions, score
+from contentfetch.db.models import (
+    Draft,
+    KeywordResearch,
+    PlanItem,
+    RankCheck,
+    SitePage,
+    TrackedKeyword,
+)
+
+SITEMAP_INDEX = b"""<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<sitemap><loc>https://ex.ua/post-sitemap.xml</loc></sitemap></sitemapindex>"""
+POSTS = b"""<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://ex.ua/blog/vlk-74</loc><lastmod>2026-10-01</lastmod></url>
+<url><loc>https://ex.ua/ru/blog/vlk-74</loc><lastmod>2026-10-01</lastmod></url>
+<url><loc>https://ex.ua/tag/vlk/</loc></url>
+<url><loc>https://ex.ua/blog/vidstrochka</loc><lastmod>null</lastmod></url></urlset>"""
+
+
+def _page(title: str, h1: str) -> str:
+    return (f"<html><head><title>{title} | Ex</title><meta name='description' content='Опис'>"
+            f"</head><body><h1>{h1}</h1><p>текст</p></body></html>")  # fmt: skip
+
+
+# --- site index ----------------------------------------------------------------------------
+
+
+def test_parse_sitemap_and_meta() -> None:
+    pages, children = sites.parse_sitemap(SITEMAP_INDEX)
+    assert pages == [] and children == ["https://ex.ua/post-sitemap.xml"]
+    pages, _ = sites.parse_sitemap(POSTS)
+    assert ("https://ex.ua/blog/vlk-74", "2026-10-01") in pages
+    t, h1, desc = sites.page_meta(
+        _page("Оскарження ВЛК за ст. 74", "Стаття 74 ВЛК"), "https://ex.ua/a"
+    )
+    assert t == "Оскарження ВЛК за ст. 74" and h1 == "Стаття 74 ВЛК" and desc == "Опис"
+    assert sites.normalize_site("www.Ex.ua/x") == "https://www.ex.ua"
+
+
+@respx.mock
+async def test_index_site(engine, cfg: AppConfig) -> None:
+    cfg.site.url = "https://ex.ua"
+    respx.get("https://ex.ua/robots.txt").mock(return_value=httpx.Response(
+        200, text="User-agent: *\nSitemap: https://ex.ua/sitemap_index.xml",
+        headers={"content-type": "text/plain"}))  # fmt: skip
+    respx.get("https://ex.ua/sitemap_index.xml").mock(return_value=httpx.Response(
+        200, content=SITEMAP_INDEX, headers={"content-type": "application/xml"}))  # fmt: skip
+    respx.get("https://ex.ua/post-sitemap.xml").mock(return_value=httpx.Response(
+        200, content=POSTS, headers={"content-type": "application/xml"}))  # fmt: skip
+    for p in sites.SITEMAP_PATHS:
+        if p != "/sitemap_index.xml":
+            respx.get("https://ex.ua" + p).mock(return_value=httpx.Response(404))
+    respx.get("https://ex.ua/blog/vlk-74").mock(return_value=httpx.Response(
+        200, html=_page("Оскарження ВЛК за статтею 74", "Стаття 74 ВЛК: як оскаржити")))  # fmt: skip
+    respx.get("https://ex.ua/blog/vidstrochka").mock(return_value=httpx.Response(
+        200, html=_page("Відстрочка по догляду за батьками", "Відстрочка по догляду")))  # fmt: skip
+    n = await sites.index_site(engine, cfg, "ex.ua", own=True)
+    assert n == 2  # /ru/ copy and /tag/ page left out
+    ours = sites.site_pages(engine, own=True)
+    assert {p.url for p in ours} == {"https://ex.ua/blog/vlk-74", "https://ex.ua/blog/vidstrochka"}
+
+
+def _sp(url: str, title: str, own: bool = True) -> SitePage:
+    return SitePage(site="ex.ua", own=own, url=url, title=title, h1=title)
+
+
+def test_cannibalisation_links_and_gaps() -> None:
+    ours = [_sp("https://ex.ua/a", "Оскарження рішення ВЛК: строки і суд"),
+            _sp("https://ex.ua/b", "Відстрочка по догляду за батьками")]  # fmt: skip
+    m = sites.covering_page("оскарження рішення влк", ours)
+    assert m is not None and m.url == "https://ex.ua/a"
+    assert sites.covering_page("штраф ТЦК", ours) is None
+    links = sites.related_pages("як оскаржити рішення влк у суді, строки оскарження", ours)
+    assert [x.url for x in links] == ["https://ex.ua/a"]
+    comp = [_sp("https://c.ua/1", "Штраф ТЦК: як оскаржити", own=False),
+            _sp("https://c.ua/2", "Оскарження рішення ВЛК у суді", own=False)]  # fmt: skip
+    gaps = sites.competitor_gaps(comp, [p.title for p in ours])
+    assert [p.url for p, _ in gaps] == ["https://c.ua/1"]
+    assert sites.topic_of(_sp("x", "Штраф ТЦК: як оскаржити | Сайт")) == "Штраф ТЦК: як оскаржити"
+
+
+# --- SEO checklist, schema ------------------------------------------------------------------------
+
+GOOD = (
+    """# Оскарження рішення ВЛК: строки й суд
+
+## Коротко про головне
+- Оскарження рішення ВЛК можливе в суді.
+
+Оскарження рішення ВЛК починається з копії постанови. """
+    + ("Текст про процедуру. " * 60)
+    + """
+
+## Як подати оскарження рішення ВЛК
+"""
+    + ("Пояснення кроків. " * 80)
+    + """
+
+## Як «Моє Право» допоможе
+Ми допоможемо.
+
+## Строки
+"""
+    + ("Оскарження рішення ВЛК має строки. " + "Деталі. " * 40)
+    + """
+
+## Часті питання
+### Чи можна оскаржити рішення ВЛК?
+Так, у суді.
+
+### Скільки триває розгляд?
+Зазвичай кілька тижнів.
+"""
+)
+
+
+def test_seo_checklist() -> None:
+    checks = check_draft(GOOD, "оскарження рішення влк", "Оскарження рішення ВЛК: строки", "к" * 140,
+                         ["строки оскарження"], ["копія постанови"], "Юридична компанія «Моє Право»")  # fmt: skip
+    by = {c.name: c for c in checks}
+    assert by["One H1"].ok and by["Main keyword in H1"].ok and by["«Коротко про головне» block"].ok
+    assert (
+        by["FAQ block"].ok
+        and by["How we help section"].ok
+        and by["Meta title ≤ 60 chars with the keyword"].ok
+    )
+    bad = check_draft("Текст без заголовків", "оскарження влк")
+    assert score(bad) < 30 and "H1" in fix_instructions(bad)
+
+
+def test_schema_and_html() -> None:
+    pairs = faq_pairs(GOOD)
+    assert pairs == [("Чи можна оскаржити рішення ВЛК?", "Так, у суді."),
+                     ("Скільки триває розгляд?", "Зазвичай кілька тижнів.")]  # fmt: skip
+    items = json_ld(title="T", description="D", markdown_text=GOOD, language="uk",
+                    site_url="https://ex.ua", about="Юридична компанія «Моє Право».",
+                    published=datetime(2026, 11, 23, tzinfo=UTC))  # fmt: skip
+    types = [i["@type"] for i in items]
+    assert types == ["Article", "FAQPage", "LegalService"]
+    assert items[2]["name"] == "Моє Право" and items[0]["datePublished"] == "2026-11-23"
+    assert '<script type="application/ld+json">' in json_ld_script(items)
+    html = to_html(GOOD)
+    assert "<h1>" not in html and "<h2>Коротко про головне</h2>" in html
+
+
+# --- prompts ---------------------------------------------------------------------------------------
+
+
+def test_internal_links_and_translation_prompts() -> None:
+    p = build_system_prompt(PromptOptions(language="uk", keyword="влк", template="", words=900,
+                                          add_sources=False,
+                                          internal_links=[("Оскарження ВЛК", "https://ex.ua/a")]))  # fmt: skip
+    assert "## Внутрішні посилання" in p and "https://ex.ua/a" in p
+    t = build_translation_prompt("ru", "обжалование ВВК")
+    assert (
+        "Адаптуй статтю російською" in t and "«обжалование ВВК»" in t and "«Коротко о главном»" in t
+    )
+
+
+# --- legal freshness ---------------------------------------------------------------------------------
+
+
+def test_legal_refs_and_claims() -> None:
+    md = ("Згідно з наказом МОУ № 402 та постановою КМУ № 560, за п. 13 ч. 1 ст. 23 Закону. "
+          "Строк — 30 днів. Судовий збір 1 331,20 грн.")  # fmt: skip
+    refs = freshness.legal_refs(md)
+    assert any("402" in r for r in refs) and any("560" in r for r in refs)
+    assert any("ст. 23" in r for r in refs)
+    claims = freshness.key_claims(md)
+    assert any("30 днів" in c for c in claims) and any("грн" in c for c in claims)
+
+
+class _FakeStream:
+    def __init__(self, text: str) -> None:
+        self.final = SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=text, citations=None)],
+            stop_reason="end_turn", model="m",
+            usage=SimpleNamespace(input_tokens=1000, output_tokens=100, server_tool_use=None),
+        )  # fmt: skip
+
+    def __enter__(self) -> _FakeStream:
+        return self
+
+    def __exit__(self, *a: object) -> None:
+        return None
+
+    def __iter__(self) -> Any:
+        return iter([])
+
+    def get_final_message(self) -> Any:
+        return self.final
+
+
+def test_freshness_check_and_due(engine, cfg: AppConfig) -> None:
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        stream=lambda **kw: _FakeStream("STATUS: UPDATE\n- Наказ № 402 змінено"))))  # fmt: skip
+    d = Draft(search_id=1, markdown="Наказ МОУ № 402. Строк 30 днів.", status="published",
+              created_at=datetime.now(UTC) - timedelta(days=40))  # fmt: skip
+    status, notes, cost = freshness.check_draft(cfg, "key", d, client=client)
+    assert status == "update" and "402" in notes and cost > 0
+    assert (
+        freshness.check_draft(
+            cfg, "key", Draft(search_id=1, markdown="Просто текст"), client=client
+        )[0]
+        == "ok"
+    )
+    from contentfetch.db.models import Search
+
+    with Session(engine) as s:
+        s.add(Search(primary_keyword="x"))
+        s.commit()
+        s.add(d)
+        s.commit()
+        s.refresh(d)
+    assert [x.id for x in freshness.due_drafts(engine, cfg)] == [d.id]
+    freshness.save_result(engine, d.id, status, notes, cost)
+    assert freshness.due_drafts(engine, cfg) == []
+
+
+# --- rank tracking ------------------------------------------------------------------------------------
+
+
+@respx.mock
+async def test_rank_tracking(engine, cfg: AppConfig) -> None:
+    cfg.site.url = "https://ex.ua"
+    cfg.site.rank_pages = 2
+    page1 = {"results": [{"url": f"https://other{i}.ua/x"} for i in range(10)]}
+    page2 = {"results": [{"url": "https://other.ua/y"}, {"url": "https://www.ex.ua/blog/vlk"}]}
+    respx.get("http://localhost:8888/search").mock(
+        side_effect=lambda r: httpx.Response(
+            200, json=page1 if r.url.params["pageno"] == "1" else page2
+        )
+    )
+    assert ranktrack.add_keywords(engine, ["Оскарження ВЛК", "оскарження влк", ""]) == 1
+    assert ranktrack.due(engine, cfg)
+    import contentfetch.core.ranktrack as rt
+
+    async def _no_sleep(_: float) -> None:
+        return None
+
+    rt.asyncio.sleep = _no_sleep  # type: ignore[assignment]
+    try:
+        assert await ranktrack.check_all(engine, cfg) == 1
+    finally:
+        import asyncio as _a
+
+        rt.asyncio.sleep = _a.sleep  # type: ignore[assignment]
+    h = ranktrack.history(engine)
+    assert h[0]["position"] == 12 and h[0]["url"] == "https://www.ex.ua/blog/vlk"
+    assert not ranktrack.due(engine, cfg)
+    cfg.site.track_weekly = False
+    assert not ranktrack.due(engine, cfg, now=datetime.now(UTC) + timedelta(days=30))
+    with Session(engine) as s:
+        assert s.exec(select(TrackedKeyword)).one().keyword == "оскарження влк"
+        assert len(s.exec(select(RankCheck)).all()) == 1
+
+
+# --- content plan ---------------------------------------------------------------------------------------
+
+
+def test_plan_from_research(engine) -> None:
+    rows = [
+        {"keyword": "оскарження влк строк", "language": "uk", "popularity": 80, "cluster": "оскарження влк строк",
+         "difficulty": 30.0},
+        {"keyword": "скільки днів на оскарження влк", "language": "uk", "popularity": 40,
+         "cluster": "оскарження влк строк"},
+        {"keyword": "оскарження влк ціна", "language": "uk", "popularity": 60, "cluster": "оскарження влк ціна",
+         "difficulty": 80.0},
+        {"keyword": "оскарження влк форум", "language": "uk", "popularity": 5, "cluster": "оскарження влк форум"},
+    ]  # fmt: skip
+    run = KeywordResearch(id=1, seeds={"uk": "оскарження влк"}, keywords=rows)
+    with Session(engine) as s:
+        s.add(
+            SitePage(
+                site="ex.ua",
+                own=True,
+                url="https://ex.ua/cina",
+                title="Оскарження ВЛК: ціна послуг",
+            )
+        )
+        s.commit()
+    items = plan.items_from_research(engine, run, max_items=10, min_popularity=10)
+    assert [i.main_keyword for i in items] == ["оскарження влк строк", "оскарження влк ціна"]
+    assert items[0].keywords == ["оскарження влк строк", "скільки днів на оскарження влк"]
+    assert items[0].opportunity == 56.0 and items[1].existing_url == "https://ex.ua/cina"
+    assert [
+        i.main_keyword for i in plan.items_from_research(engine, run, 10, 10, skip_existing=True)
+    ] == ["оскарження влк строк"]
+    assert plan.add_items(engine, items) == 2
+    listed = plan.list_items(engine)
+    assert [i.priority for i in listed] == [1, 2] and listed[0].status == "planned"
+    # Already planned keywords are not proposed again.
+    assert plan.items_from_research(engine, run, 10, 10) == []
+    with Session(engine) as s:
+        assert len(s.exec(select(PlanItem)).all()) == 2
+
+
+async def test_plan_job_writes_and_respects_cost_limit(engine, cfg: AppConfig, monkeypatch) -> None:
+    from contentfetch.config import Secrets
+    from contentfetch.core.write import service
+    from contentfetch.db.models import Job, JobKind, Search
+
+    with Session(engine) as s:
+        search = Search(primary_keyword="влк")
+        s.add(search)
+        s.commit()
+        s.refresh(search)
+        search_id = search.id
+        a = PlanItem(main_keyword="влк строк", keywords=["влк строк"], batch="b1")
+        b = PlanItem(main_keyword="влк ціна", keywords=["влк ціна"], batch="b1")
+        s.add(a)
+        s.add(b)
+        s.commit()
+        s.refresh(a)
+        s.refresh(b)
+    written: list[str] = []
+
+    def fake_write(
+        engine_, cfg_, key, search_, sources, keyword, language, seo, plan_item_id=None, **_
+    ):
+        with Session(engine_) as s:
+            d = Draft(search_id=search_.id, keyword=keyword, markdown="# x", cost_usd=0.6,
+                      plan_item_id=plan_item_id)  # fmt: skip
+            s.add(d)
+            s.commit()
+            s.refresh(d)
+        written.append(keyword)
+        return d, None
+
+    monkeypatch.setattr(service, "best_sources", lambda e, sid, n=6, min_score=30: [1, 2])
+    monkeypatch.setattr(service, "write_draft", fake_write)
+
+    async def no_search(*a: Any, **k: Any) -> None:
+        return None
+
+    secrets = Secrets(anthropic_api_key="k")  # type: ignore[arg-type]
+    for item, expect in ((a, "written"), (b, "skipped")):
+        job = Job(kind=JobKind.PLAN, search_id=search_id,
+                  payload={"plan_item_id": item.id, "batch": "b1", "cost_limit": 0.5})  # fmt: skip
+        await plan.run_plan_job(engine, job, cfg, secrets, lambda: False, no_search)
+        with Session(engine) as s:
+            got = s.get(PlanItem, item.id)
+        assert got is not None and got.status == expect, got.error
+    assert written == ["влк строк"]  # the second one hit the $0.50 limit

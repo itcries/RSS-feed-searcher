@@ -108,6 +108,20 @@ File names keep Cyrillic (`Як заварити каву` → `001_як-зав�
 
 Past runs are kept and can be reopened from the *Research* list.
 
+### Content plan, your site, competitors, rank tracking
+
+- **📅 Content Plan:** *Add articles from a keyword research* turns topic clusters into planned articles (main keyword + related keywords), ordered by opportunity (or popularity), skipping topics you already have a page for. **Write next N** runs in the background: for each article it searches for sources (~1–2 min), then Claude writes the draft (~1–3 min). Each run has a **cost limit** (default $3, Settings → Website & competitors); articles beyond it are marked *skipped*. Statuses: planned → queued → finding sources → writing → written → reviewed → published (set reviewed/published on the draft).
+- **🥊 Site & Competitors:** set your site address and competitor domains in **Settings → Website & competitors**, then press **Index**. Pages are read from each site's sitemap (robots.txt respected, polite pace, up to 400 pages per site).
+  - **My site** is used to show *Already on our site* in Keyword Research (so you don't write a second article competing with an existing page), to skip such topics in the Content Plan, and to give Claude **internal links**: 2–4 links to your related pages with natural anchors.
+  - **Topic gaps** lists competitor pages whose topic none of your pages, drafts or plan items covers. Tick them and add them to the Content Plan.
+- **📈 Rank Tracking:** add keywords (or *Track positions of selected* in Keyword Research). Positions of your site in the top 30 are checked once a week automatically (or with **Check now**), with history and a chart. SearXNG merges several engines, so positions are close to Google's, not identical.
+- **On every draft:**
+  - **📋 SEO checklist** with a 0–100 score (H1 and keyword placement, density, meta lengths, takeaways, FAQ, "how we help", extra keys, LSI, internal links, length, paragraph length). **🛠 Fix these with Claude** fills the rewrite box with the fixes.
+  - **🇷🇺 Russian version:** an adaptation (not a word-for-word translation) with your Russian keyword, saved as a new version.
+  - **⚖️ Legal freshness:** Claude checks the article's laws, orders, deadlines and amounts with web search (~$0.05–0.15) and marks it *up to date* or *needs update* with what changed. Can run automatically for drafts marked reviewed/published (off by default).
+  - **⬇️ HTML + schema:** the article as HTML plus schema markup (Article, FAQPage from the FAQ block, LegalService) to paste into your site.
+  - **Status:** draft / reviewed / published.
+
 ### Writing new articles (Claude API, optional)
 
 The **Write Article** page turns several gathered articles into one new, original article.

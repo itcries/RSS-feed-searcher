@@ -1,0 +1,132 @@
+"""Writing without the UI (content plan jobs): prompt from defaults → Claude → saved draft."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, col, select
+
+from contentfetch.config import AppConfig
+from contentfetch.core.sites import related_pages, site_pages
+from contentfetch.core.write.brief import Brief, build_brief
+from contentfetch.core.write.claude import ArticleStream, WriterError, WriteResult, make_client
+from contentfetch.core.write.drafts import article_sources, save_draft
+from contentfetch.core.write.prompts import (
+    Company,
+    PromptOptions,
+    build_system_prompt,
+    build_user_message,
+)
+from contentfetch.db.models import Article, Draft, Search
+
+log = logging.getLogger(__name__)
+
+
+def internal_links(
+    engine: Engine, cfg: AppConfig, text: str, limit: int = 5
+) -> list[tuple[str, str]]:
+    """(title, url) of our pages related to ``text``, when our site is indexed."""
+    if not cfg.site.url:
+        return []
+    pages = site_pages(engine, own=True)
+    return [(m.title, m.url) for m in related_pages(text, pages, limit)]
+
+
+def best_sources(engine: Engine, search_id: int, n: int = 6, min_score: float = 30) -> list[int]:
+    with Session(engine) as s:
+        arts = s.exec(
+            select(Article)
+            .where(Article.search_id == search_id, col(Article.duplicate_of).is_(None))
+            .order_by(col(Article.rank))
+        ).all()
+    good = [a.id for a in arts if a.id is not None and a.score >= min_score]
+    return (good or [a.id for a in arts if a.id is not None])[:n]
+
+
+def options_for(
+    engine: Engine,
+    cfg: AppConfig,
+    brief: Brief,
+    keyword: str,
+    language: str,
+    seo_keys: list[str],
+    template_name: str | None = None,
+    research: bool | None = None,
+) -> PromptOptions:
+    wr = cfg.writer
+    tpl = next((t for t in wr.templates if t.name == template_name), None) or (
+        wr.templates[0] if wr.templates else None
+    )
+    outline = " ".join(i.heading for i in brief.outline[:10])
+    return PromptOptions(
+        language=language,
+        keyword=keyword,
+        template=tpl.instructions if tpl else "",
+        words=brief.target_words,
+        add_sources=False,
+        research=wr.research if research is None else research,
+        max_searches=wr.max_searches,
+        seo_keys=seo_keys,
+        lsi=brief.lsi_phrases,
+        internal_links=internal_links(engine, cfg, f"{keyword} {outline}"),
+        company=Company(
+            about=wr.company_about,
+            strengths=wr.strengths,
+            author=wr.author,
+            cases=wr.cases,
+            style_sample=wr.style_sample,
+        ),
+        meta=wr.meta,
+        faq=wr.faq,
+    )
+
+
+def write_draft(
+    engine: Engine,
+    cfg: AppConfig,
+    api_key: str,
+    search: Search,
+    source_ids: list[int],
+    keyword: str,
+    language: str,
+    seo_keys: list[str],
+    *,
+    plan_item_id: int | None = None,
+    template_name: str | None = None,
+    on_text: Callable[[str], Any] | None = None,
+) -> tuple[Draft, WriteResult]:
+    """Write and save a draft from ``source_ids``; raises ``WriterError`` on API problems."""
+    sources = article_sources(engine, source_ids)
+    if not sources:
+        raise WriterError("No sources to write from.")
+    brief = build_brief(keyword, sources)
+    opts = options_for(engine, cfg, brief, keyword, language, seo_keys, template_name)
+    stream = ArticleStream(
+        make_client(api_key), model=cfg.writer.model, effort=cfg.writer.effort,
+        max_tokens=cfg.writer.max_tokens, system=build_system_prompt(opts),
+        user=build_user_message(brief, cfg.writer.max_words_per_source),
+        research=opts.research, max_searches=opts.max_searches,
+    )  # fmt: skip
+    for chunk in stream:
+        if on_text:
+            on_text(chunk)
+    result = stream.result
+    if result is None or not result.text:
+        raise WriterError("Claude returned no text.")
+    tpl = template_name or (cfg.writer.templates[0].name if cfg.writer.templates else "")
+    draft = save_draft(
+        engine, cfg, search,
+        Draft(
+            search_id=search.id or 0, keyword=keyword, language=language, template=tpl,
+            model=result.model, source_ids=source_ids, markdown=result.text,
+            input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+            cost_usd=result.cost_usd, searches=result.searches,
+            search_queries=result.search_queries, found_pages=result.found_pages,
+            seo_keys=seo_keys, lsi=brief.lsi_phrases, plan_item_id=plan_item_id,
+        ),
+        sources,
+    )  # fmt: skip
+    return draft, result

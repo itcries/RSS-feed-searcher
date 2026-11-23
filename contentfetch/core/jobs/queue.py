@@ -231,6 +231,10 @@ async def run_job(engine: Engine, job: Job, cfg: AppConfig, secrets: Secrets) ->
             await asyncio.to_thread(pipeline.save_stage, engine, job.search_id, cfg)
         else:
             raise ValueError(f"unknown stage {stage!r}")
+    elif job.kind == JobKind.PLAN:
+        from contentfetch.core.plan import run_plan_job
+
+        await run_plan_job(engine, job, cfg, secrets, should_stop, run_search_job)
     else:
         raise ValueError(f"unknown job kind {job.kind!r}")
 
@@ -357,6 +361,7 @@ class Worker:
         self._loop()
 
     def _loop(self) -> None:
+        last_schedule = 0.0
         while not self._stop.is_set():
             try:
                 worked = run_next_job(self.engine)
@@ -364,7 +369,35 @@ class Worker:
                 log.exception("worker loop error")
                 worked = False
             if not worked:
+                # Scheduled tasks when idle, at most once every 10 minutes.
+                if time.monotonic() - last_schedule > 600:
+                    last_schedule = time.monotonic()
+                    try:
+                        run_scheduled(self.engine)
+                    except Exception:
+                        log.exception("scheduled task error")
                 self._stop.wait(self.idle)
+
+
+def run_scheduled(engine: Engine, cfg: AppConfig | None = None) -> list[str]:
+    """Weekly rank check and (if switched on) monthly legal freshness check."""
+    from contentfetch.core import ranktrack
+    from contentfetch.core.write import freshness
+
+    cfg = cfg or load_config()
+    done: list[str] = []
+    if ranktrack.due(engine, cfg):
+        n = asyncio.run(ranktrack.check_all(engine, cfg))
+        log.info("weekly rank check", extra={"keywords": n})
+        done.append(f"rank check ({n})")
+    if cfg.site.freshness_auto:
+        key = get_secrets().get("anthropic")
+        for d in freshness.due_drafts(engine, cfg)[:10] if key else []:
+            assert key and d.id is not None
+            status, notes, cost = freshness.check_draft(cfg, key, d)
+            freshness.save_result(engine, d.id, status, notes, cost)
+            done.append(f"freshness #{d.id}: {status}")
+    return done
 
 
 def search_ids_with_active_jobs(engine: Engine) -> set[int]:
