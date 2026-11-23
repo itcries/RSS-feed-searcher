@@ -47,6 +47,10 @@ _ADDED_COLUMNS = [
     ("article", "translation_of", "INTEGER"),
     ("search", "custom_queries", "JSON DEFAULT '[]'"),
     ("search", "only_custom_queries", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("draft", "angle", "TEXT DEFAULT ''"),
+    ("draft", "searches", "INTEGER NOT NULL DEFAULT 0"),
+    ("draft", "search_queries", "JSON DEFAULT '[]'"),
+    ("draft", "found_pages", "JSON DEFAULT '[]'"),
 ]
 
 

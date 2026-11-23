@@ -10,6 +10,8 @@ from rank_bm25 import BM25Okapi
 from contentfetch.config import RankConfig
 from contentfetch.core.discovery import is_ukrainian_site
 from contentfetch.core.rank import embeddings
+from contentfetch.core.rank.specific import SpecificTerm, specific_terms, topic_stems
+from contentfetch.core.rank.specific import coverage as specific_coverage
 from contentfetch.core.rank.text import query_terms, tokenize
 from contentfetch.core.urls import domain_matches
 
@@ -95,6 +97,7 @@ def score_documents(
     today: date | None = None,
     keyword_groups: list[list[str]] | None = None,
     ukrainian_domains: list[str] | None = None,
+    specific_floor: float = 0.45,
 ) -> list[Scored]:
     """Score every doc 0-100. Missing embeddings → semantic weight dropped, rest renormalized.
 
@@ -104,6 +107,11 @@ def score_documents(
     containing the Ukrainian words. ``ukrainian_domains`` enables the Ukrainian-site bonus.
     """
     groups = [g for g in (keyword_groups or [keywords]) if g]
+    # Specific terms (numbers/codes like "74а") per group. A group without any means
+    # general pages are fine for it, so the best group decides.
+    spec_groups: list[list[SpecificTerm]] = [specific_terms(g) for g in groups]
+    topics = [topic_stems(g) for g in groups]
+    use_specific = any(spec_groups)
     if not docs:
         return []
     today = today or date.today()
@@ -184,13 +192,20 @@ def score_documents(
         ):
             parts["ukrainian_bonus"] = cfg.ukrainian_site_bonus
             bonus += cfg.ukrainian_site_bonus
+        matched = keywords_matched(keywords, token_set)
+        if use_specific:
+            # Pages that never mention the specific term ("74а") are about the topic in
+            # general: keep them, but well below pages that cover the specific thing.
+            full = f"{d.title}\n{' '.join(d.headings)}\n{d.text}"
+            best, found = 0.0, []
+            for terms, topic in zip(spec_groups, topics, strict=True):
+                cov, f = specific_coverage(terms, full, topic, f"{d.title} {' '.join(d.headings)}")
+                if cov >= best:
+                    best = cov
+                found += f
+            parts["specific"] = best
+            base *= specific_floor + (1 - specific_floor) * best
+            matched += [t for t in dict.fromkeys(found) if t not in matched]
         score = round(min(100.0, max(0.0, base + bonus)), 1)
-        out.append(
-            Scored(
-                d.id,
-                score,
-                {k: round(v, 3) for k, v in parts.items()},
-                keywords_matched(keywords, token_set),
-            )
-        )
+        out.append(Scored(d.id, score, {k: round(v, 3) for k, v in parts.items()}, matched))
     return out

@@ -91,9 +91,21 @@ def test_prompt_contains_rules_template_and_sources() -> None:
 # --- Claude stream (no network) ---------------------------------------------------------
 
 
+def _text_event(t: str) -> Any:
+    return SimpleNamespace(
+        type="content_block_delta", delta=SimpleNamespace(type="text_delta", text=t)
+    )
+
+
+def _search_event() -> Any:
+    return SimpleNamespace(
+        type="content_block_start", content_block=SimpleNamespace(type="server_tool_use")
+    )
+
+
 class _FakeStream:
-    def __init__(self, final: Any, chunks: list[str]) -> None:
-        self.final, self.text_stream = final, iter(chunks)
+    def __init__(self, final: Any, events: list[Any]) -> None:
+        self.final, self.events = final, events
 
     def __enter__(self) -> _FakeStream:
         return self
@@ -101,30 +113,45 @@ class _FakeStream:
     def __exit__(self, *a: object) -> None:
         return None
 
+    def __iter__(self) -> Any:
+        return iter(self.events)
+
     def get_final_message(self) -> Any:
         return self.final
 
 
 class _FakeClient:
+    """Returns one (final, chunks) pair per call; strings in chunks are text deltas."""
+
     def __init__(
-        self, final: Any = None, chunks: list[str] | None = None, error: Exception | None = None
+        self,
+        final: Any = None,
+        chunks: list[Any] | None = None,
+        error: Exception | None = None,
+        turns: list[tuple[Any, list[Any]]] | None = None,
     ) -> None:
         self.calls: list[dict[str, Any]] = []
-        self.final, self.chunks, self.error = final, chunks or [], error
+        self.turns = turns or [(final, chunks or [])]
+        self.error = error
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
 
     def _stream(self, **kwargs: Any) -> _FakeStream:
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        return _FakeStream(self.final, self.chunks)
+        final, chunks = self.turns[min(len(self.calls), len(self.turns)) - 1]
+        return _FakeStream(final, [_text_event(c) if isinstance(c, str) else c for c in chunks])
 
 
-def _final(text: str, stop: str = "end_turn") -> Any:
+def _final(
+    text: str, stop: str = "end_turn", extra: list[Any] | None = None, searches: int = 0
+) -> Any:
     return SimpleNamespace(
-        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+        content=[SimpleNamespace(type="thinking", thinking=""), *(extra or []),
+                 SimpleNamespace(type="text", text=text, citations=None)],
         stop_reason=stop, model="claude-opus-5-5",
-        usage=SimpleNamespace(input_tokens=10_000, output_tokens=3_000),
+        usage=SimpleNamespace(input_tokens=10_000, output_tokens=3_000,
+                              server_tool_use=SimpleNamespace(web_search_requests=searches)),
     )  # fmt: skip
 
 
@@ -141,7 +168,7 @@ def test_stream_collects_text_usage_and_uses_fallbacks() -> None:
     assert st.result.cost_usd == cost_usd("claude-opus-5-5", 10_000, 3_000) == 0.1
     call = client.calls[0]
     assert call["fallbacks"] == "default" and call["output_config"] == {"effort": "medium"}
-    assert "thinking" not in call and "temperature" not in call
+    assert "thinking" not in call and "temperature" not in call and "tools" not in call
     haiku = _FakeClient(_final("x"), ["x"])
     _run(haiku, "claude-haiku-5-5")
     assert "fallbacks" not in haiku.calls[0] and "betas" not in haiku.calls[0]
@@ -222,3 +249,51 @@ def test_brief_drops_promo_headings_bylines_and_filler_terms() -> None:
     assert not any("консультац" in h or h == "FAQ" for h in headings)
     assert not any("свідоцтво" in f for f, _ in brief.facts)
     assert not {"якщо", "можна", "було"} & set(brief.key_terms)
+
+
+def test_research_mode_uses_web_search_resumes_and_records_pages() -> None:
+    use = SimpleNamespace(
+        type="server_tool_use", name="web_search", input={"query": "стаття 74 ВЛК"}
+    )
+    res = SimpleNamespace(type="web_search_tool_result", content=[
+        SimpleNamespace(url="https://zakon.rada.gov.ua/laws/show/z1109-08", title="Наказ 402"),
+        SimpleNamespace(url="https://news.example.ru/x", title="ru"),
+    ])  # fmt: skip
+    first = _final("", stop="pause_turn", extra=[use, res], searches=1)
+    first.content = first.content[:-1]  # paused before writing
+    cite = SimpleNamespace(url="https://zakon.rada.gov.ua/laws/show/z1109-08", title="Наказ 402")
+    second = _final("# Стаття 74", searches=1)
+    second.content[-1].citations = [cite]
+    client = _FakeClient(turns=[(first, [_search_event()]), (second, ["# Стаття 74"])])
+    st = ArticleStream(client, model="claude-opus-5-5", effort="medium", max_tokens=32000,
+                       system="S", user="U", research=True, max_searches=3)  # fmt: skip
+    shown = "".join(st)
+    assert "Searching the web" in shown and shown.endswith("# Стаття 74")
+    tool = client.calls[0]["tools"][0]
+    assert tool["type"] == "web_search_20260209" and tool["max_uses"] == 3
+    assert tool["user_location"]["country"] == "UA"
+    # The paused turn is sent back as the assistant message, with no extra user message.
+    resumed = client.calls[1]["messages"]
+    assert [m["role"] for m in resumed] == ["user", "assistant"] and use in resumed[1]["content"]
+    r = st.result
+    assert r and r.text == "# Стаття 74" and r.searches == 2
+    assert r.search_queries == ["стаття 74 ВЛК"]
+    assert r.found_pages == [
+        {"url": "https://zakon.rada.gov.ua/laws/show/z1109-08", "title": "Наказ 402"}
+    ]
+    assert r.cost_usd == cost_usd("claude-opus-5-5", 20_000, 6_000, 2)
+
+
+def test_prompt_research_and_angle_sections() -> None:
+    from datetime import date
+
+    sys_r = build_system_prompt(language="uk", keyword="74а", template="", words=900,
+                                add_sources=True, angle="Пишемо як адвокат", research=True,
+                                max_searches=4, today=date(2026, 11, 23))  # fmt: skip
+    assert "up to 4 searches" in sys_r and "2026-11-23" in sys_r
+    assert ".ru or .su" in sys_r and "Пишемо як адвокат" in sys_r
+    assert "found with web search" in sys_r and "pages you found" in sys_r
+    plain = build_system_prompt(
+        language="uk", keyword="x", template="", words=900, add_sources=False
+    )
+    assert "web_search" not in plain and "Angle" not in plain

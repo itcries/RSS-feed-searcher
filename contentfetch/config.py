@@ -182,6 +182,9 @@ class WriterConfig(BaseModel):
     max_sources: int = Field(10, ge=1, le=30)
     # Originality check: share of the draft's 8-word phrases found in one source.
     max_overlap_percent: float = Field(8.0, ge=0, le=100)
+    # Let Claude search the web while writing (checks facts, finds newer/extra information).
+    research: bool = True
+    max_searches: int = Field(5, ge=1, le=20)
     templates: list[PromptTemplate] = Field(default_factory=_default_templates)
 
 

@@ -36,6 +36,78 @@ def is_ukrainian_site(url: str, ukrainian_domains: list[str]) -> bool:
     return host == "ua" or host.endswith(".ua") or domain_matches(url, ukrainian_domains)
 
 
+# Generic zones used by sites from any country: let them through discovery when
+# "Ukrainian sites only" is on and check the page itself after downloading.
+GENERIC_TLDS = frozenset(
+    [
+        "com",
+        "net",
+        "org",
+        "info",
+        "pro",
+        "biz",
+        "io",
+        "co",
+        "me",
+        "eu",
+        "online",
+        "site",
+        "top",
+        "app",
+        "dev",
+        "law",
+        "legal",
+        "club",
+        "store",
+        "shop",
+        "blog",
+        "news",
+        "media",
+        "agency",
+        "center",
+        "group",
+        "one",
+        "world",
+        "company",
+        "tech",
+        "space",
+        "website",
+        "live",
+        "life",
+        "today",
+        "academy",
+        "education",
+        "expert",
+        "consulting",
+        "services",
+        "tips",
+        "guide",
+        "wiki",
+        "help",
+    ]
+)
+_UA_MARKERS = re.compile(
+    r"\+380|\bгрн\b|₴|україн|украин|київ|киев|харків|харьков|одес|львів|львов|дніпр|днепр|"
+    r"\bзсу\b|\bтцк\b|верховн\w* рад|кабмін|кабинет министров украины|\.gov\.ua|"
+    r"hreflang=[\"']uk|lang=[\"']uk",
+    re.I,
+)
+
+
+def ukrainian_page_reason(language: str | None, page_html: str, text: str) -> str | None:
+    """For a site outside .ua: ``None`` if the page is clearly Ukrainian, else a skip reason.
+
+    Ukrainian-language pages count as Ukrainian. Russian-language pages need at least two
+    different Ukrainian signs (+380 phones, грн, Ukrainian cities, ЗСУ/ТЦК, .gov.ua links…).
+    """
+    if language == "uk":
+        return None
+    signs = {m.group(0).lower()[:5] for m in _UA_MARKERS.finditer(f"{text}\n{page_html[:300_000]}")}
+    if len(signs) >= 2:
+        return None
+    return "not a Ukrainian site (outside .ua, no Ukrainian signs on the page)"
+
+
 def language_section(url: str, sections: dict[str, list[str]]) -> str | None:
     """Language of a site section from the URL path (``site.ua/ru/...`` → ``ru``)."""
     first = urlsplit(url).path.strip("/").split("/", 1)[0].lower()
@@ -215,8 +287,9 @@ def filter_reason(
         ukrainian_only
         and not include_domains
         and not is_ukrainian_site(url, ukrainian_domains or [])
+        and tld not in GENERIC_TLDS
     ):
-        return "not a Ukrainian site (.ua or Ukrainian sites list)"
+        return f"not a Ukrainian site (.{tld} is another country's domain)"
     if accepted_languages and language_sections:
         section = language_section(url, language_sections)
         if section and section not in accepted_languages:

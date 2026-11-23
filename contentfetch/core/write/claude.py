@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import anthropic
@@ -20,6 +20,8 @@ MODELS: dict[str, tuple[str, float, float]] = {
 # Models that support the server-side fallback when a request is declined.
 _FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
+WEB_SEARCH_USD = 0.01  # per search ($10 per 1,000)
+_MAX_RESUMES = 4  # pause_turn continuations during long research
 
 
 class WriterError(Exception):
@@ -34,6 +36,10 @@ class WriteResult:
     output_tokens: int
     cost_usd: float
     truncated: bool
+    searches: int = 0
+    search_queries: list[str] = field(default_factory=list)
+    # Pages Claude cited (or, if none cited, found) during research: {"url", "title"}
+    found_pages: list[dict[str, str]] = field(default_factory=list)
 
 
 def estimate_tokens(text: str) -> int:
@@ -41,9 +47,24 @@ def estimate_tokens(text: str) -> int:
     return int(len(text) / 2.5) + 1
 
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+def cost_usd(model: str, input_tokens: int, output_tokens: int, searches: int = 0) -> float:
     _, pin, pout = MODELS.get(model, ("", 4.0, 20.0))
-    return round((input_tokens * pin + output_tokens * pout) / 1_000_000, 4)
+    tokens = (input_tokens * pin + output_tokens * pout) / 1_000_000
+    return round(tokens + searches * WEB_SEARCH_USD, 4)
+
+
+def web_search_tool(max_uses: int) -> dict[str, Any]:
+    return {
+        "type": "web_search_20260209",
+        "name": "web_search",
+        "max_uses": max_uses,
+        "user_location": {"type": "approximate", "country": "UA", "timezone": "Europe/Kyiv"},
+    }
+
+
+def _blocked_zone(url: str) -> bool:
+    host = url.split("//", 1)[-1].split("/", 1)[0].lower()
+    return host.endswith((".ru", ".su"))
 
 
 def make_client(api_key: str) -> anthropic.Anthropic:
@@ -86,15 +107,19 @@ class ArticleStream:
         max_tokens: int,
         system: str,
         user: str,
+        research: bool = False,
+        max_searches: int = 5,
     ) -> None:
         self.client = client
+        self.user = user
         self.kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
             "system": system,
-            "messages": [{"role": "user", "content": user}],
             "output_config": {"effort": effort},
         }
+        if research:
+            self.kwargs["tools"] = [web_search_tool(max_searches)]
         if model in _FALLBACK_MODELS:
             self.kwargs["betas"] = [_FALLBACK_BETA]
             self.kwargs["fallbacks"] = "default"
@@ -102,28 +127,83 @@ class ArticleStream:
 
     def __iter__(self) -> Iterator[str]:
         model = self.kwargs["model"]
+        messages: list[dict[str, Any]] = [{"role": "user", "content": self.user}]
+        blocks: list[Any] = []
+        in_tok = out_tok = searches = 0
+        final: Any = None
         try:
-            with self.client.beta.messages.stream(**self.kwargs) as stream:
-                yield from stream.text_stream
-                final = stream.get_final_message()
+            for _ in range(_MAX_RESUMES + 1):
+                with self.client.beta.messages.stream(messages=messages, **self.kwargs) as stream:
+                    for event in stream:
+                        kind = getattr(event, "type", "")
+                        if kind == "content_block_start":
+                            if getattr(event.content_block, "type", "") == "server_tool_use":
+                                yield "\n\n🔎 *Searching the web…*\n\n"
+                        elif kind == "content_block_delta":
+                            delta = event.delta
+                            if getattr(delta, "type", "") == "text_delta":
+                                yield delta.text
+                    final = stream.get_final_message()
+                blocks.extend(final.content)
+                in_tok += final.usage.input_tokens
+                out_tok += final.usage.output_tokens
+                stu = getattr(final.usage, "server_tool_use", None)
+                searches += int(getattr(stu, "web_search_requests", 0) or 0)
+                if final.stop_reason != "pause_turn":
+                    break
+                # Long research paused server-side: send the turn back and let it resume.
+                messages = [
+                    {"role": "user", "content": self.user},
+                    {"role": "assistant", "content": list(blocks)},
+                ]
         except anthropic.APIError as e:
             raise _friendly(e) from e
+        if final is None:
+            raise WriterError("Claude returned nothing. Try again.")
         if final.stop_reason == "refusal":
             raise WriterError(
                 "Claude declined to write this article. Try other sources or instructions."
             )
-        text = "".join(b.text for b in final.content if b.type == "text").strip()
-        usage = final.usage
+        text = "".join(b.text for b in blocks if getattr(b, "type", "") == "text").strip()
+        queries, pages = _research_trace(blocks)
         self.result = WriteResult(
             text=text,
             model=final.model or model,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cost_usd=cost_usd(model, usage.input_tokens, usage.output_tokens),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost_usd(model, in_tok, out_tok, searches),
             truncated=final.stop_reason == "max_tokens",
+            searches=searches,
+            search_queries=queries,
+            found_pages=pages,
         )
         log.info(
             "article written",
-            extra={"model": self.result.model, "input_tokens": usage.input_tokens,
-                   "output_tokens": usage.output_tokens},
+            extra={"model": self.result.model, "input_tokens": in_tok,
+                   "output_tokens": out_tok, "searches": searches},
         )  # fmt: skip
+
+
+def _research_trace(blocks: list[Any]) -> tuple[list[str], list[dict[str, str]]]:
+    """Search queries Claude ran, and the pages it cited (else all pages it found)."""
+    queries: list[str] = []
+    cited: dict[str, str] = {}
+    found: dict[str, str] = {}
+    for b in blocks:
+        kind = getattr(b, "type", "")
+        if kind == "server_tool_use" and getattr(b, "name", "") == "web_search":
+            q = (getattr(b, "input", None) or {}).get("query")
+            if q:
+                queries.append(str(q))
+        elif kind == "web_search_tool_result" and isinstance(getattr(b, "content", None), list):
+            for r in b.content:
+                url = getattr(r, "url", "")
+                if url and not _blocked_zone(url):
+                    found.setdefault(url, getattr(r, "title", "") or url)
+        elif kind == "text":
+            for c in getattr(b, "citations", None) or []:
+                url = getattr(c, "url", "")
+                if url and not _blocked_zone(url):
+                    cited.setdefault(url, getattr(c, "title", "") or url)
+    pages = cited or found
+    return queries, [{"url": u, "title": t} for u, t in pages.items()]

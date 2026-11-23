@@ -147,6 +147,27 @@ def _new_article(search: Search, sid: int) -> None:
         placeholder="e.g. Ми продаємо кавові зерна, згадай доставку по Україні. Тон дружній, "
         "звертайся на «ви».",
     )
+    angle = st.text_area(
+        "Your angle and own material (optional, makes the article more unique)",
+        key=f"write-angle-{sid}",
+        placeholder="e.g. Пишемо від імені адвоката, який веде такі справи з 2023 року. "
+        "Наш досвід: суди частіше скасовують постанови ВЛК, коли не було обстеження у "
+        "профільного лікаря. Додай чекліст документів.",
+        help="Your viewpoint, experience, cases, prices or data. Claude builds the article "
+        "around this and does not invent details beyond it.",
+    )
+    c1, c2 = st.columns([3, 1])
+    research = c1.checkbox(
+        "🔎 Research the topic on the web while writing",
+        value=cfg.writer.research,
+        key=f"write-research-{sid}",
+        help="Claude checks laws, numbers and dates, finds recent changes and covers what "
+        "the sources miss. Adds about $0.01 per search plus the pages it reads.",
+    )
+    max_searches = c2.number_input(
+        "Max searches", 1, 20, cfg.writer.max_searches, key=f"write-maxs-{sid}",
+        disabled=not research,
+    )  # fmt: skip
     add_sources = st.checkbox("Add a list of sources at the end", value=False)
 
     with st.expander("📋 Content brief (no AI)"):
@@ -158,7 +179,8 @@ def _new_article(search: Search, sid: int) -> None:
 
     system = build_system_prompt(
         language=language, keyword=keyword, template=template, words=int(words),
-        add_sources=add_sources, notes=notes,
+        add_sources=add_sources, notes=notes, angle=angle, research=research,
+        max_searches=int(max_searches),
     )  # fmt: skip
     user = build_user_message(brief)
     with st.expander("Prompt that will be sent (copy it to use in claude.ai instead)"):
@@ -167,9 +189,16 @@ def _new_article(search: Search, sid: int) -> None:
     model = cfg.writer.model
     in_tok = estimate_tokens(system + user)
     out_tok = int(words * 2.2) + 3000  # article (Cyrillic ≈ 2 tokens per word) + thinking
+    n_search = int(max_searches) if research else 0
+    if research:
+        # Each search adds its result pages to the input; long research may resume turns.
+        in_tok = int(in_tok * 1.3) + n_search * 6000
+        out_tok += 2000
+    low = cost_usd(model, in_tok, out_tok, n_search // 2)
+    high = cost_usd(model, int(in_tok * 1.5), out_tok, n_search)
     st.caption(
         f"Model: {MODELS.get(model, (model,))[0]} · about {in_tok:,} input tokens · "
-        f"estimated cost ≈ ${cost_usd(model, in_tok, out_tok):.2f}"
+        f"estimated cost ≈ ${low:.2f}" + (f"–{high:.2f}" if research else "")
     )
 
     if st.button("✍️ Write with Claude", type="primary", disabled=not api_key):
@@ -177,8 +206,13 @@ def _new_article(search: Search, sid: int) -> None:
         stream = ArticleStream(
             make_client(api_key), model=model, effort=cfg.writer.effort,
             max_tokens=cfg.writer.max_tokens, system=system, user=user,
+            research=research, max_searches=int(max_searches),
         )  # fmt: skip
-        st.info("Claude is thinking, then writing. This usually takes 1–3 minutes.")
+        st.info(
+            "Claude is researching, then writing. This usually takes 2–5 minutes."
+            if research
+            else "Claude is thinking, then writing. This usually takes 1–3 minutes."
+        )
         try:
             with st.container(border=True):
                 st.write_stream(stream)
@@ -195,7 +229,8 @@ def _new_article(search: Search, sid: int) -> None:
                 search_id=sid, keyword=keyword, language=language, template=tpl_name,
                 notes=notes, model=result.model, source_ids=chosen_ids, markdown=result.text,
                 input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-                cost_usd=result.cost_usd,
+                cost_usd=result.cost_usd, angle=angle, searches=result.searches,
+                search_queries=result.search_queries, found_pages=result.found_pages,
             ),
             sources,
         )  # fmt: skip
@@ -204,6 +239,7 @@ def _new_article(search: Search, sid: int) -> None:
         o = draft.originality
         st.success(
             f"Saved as {Path(draft.path or '').name} · cost ${result.cost_usd:.2f} · "
+            f"{result.searches} web searches · "
             f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%)"
         )
         st.caption("Open the **Drafts** tab to review, edit and re-check it.")
@@ -226,7 +262,18 @@ with tab_drafts:
             st.caption(
                 f"{d.template} · {MODELS.get(d.model, (d.model,))[0]} · "
                 f"{o.get('words', 0)} words · cost ${d.cost_usd:.2f} · {len(d.source_ids)} sources"
+                f" · {d.searches} web searches"
             )
+            if d.search_queries or d.found_pages:
+                with st.popover("🔎 Research: searches and pages used"):
+                    if d.search_queries:
+                        st.markdown("**Searches:**  \n" + "  \n".join(d.search_queries))
+                    if d.found_pages:
+                        st.markdown("**Pages:**")
+                        for page in d.found_pages:
+                            st.markdown(
+                                f"- [{page.get('title') or page.get('url')}]({page.get('url')})"
+                            )
             st.markdown(
                 f"**Originality:** {VERDICT.get(str(o.get('verdict')), 'not checked')}  \n"
                 f"Max overlap with one source: **{o.get('max_percent', 0)}%** "

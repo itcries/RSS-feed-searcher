@@ -89,6 +89,8 @@ File names keep Cyrillic (`Як заварити каву` → `001_як-зав�
 - **Language check:** articles are checked as Ukrainian or Russian (the two are told apart reliably); anything else is skipped.
 - **Dates written in words**, like `12 вересня 2026 р.` or `3 марта 2025 г.`, are read when a page has no machine-readable date.
 - **Ukrainian/Russian paywall and CAPTCHA texts** (`оформіть передплату`, `доступно только для подписчиков`, `Перевірка браузера`…) are recognised and skipped.
+- **Precise searches:** numbers and codes in your keyword or queries (`74а`, `№402`, `iPhone 15`) are treated as the point of the search. Extra queries target them (`… "74а"`, `стаття 74 …`, `"74 а" …`), and pages that never mention them are pushed down (to about half their score), so general pages on the topic no longer outrank the specific ones. `74 «а»`, `74-а` and `74 а` all count; `стаття 74` counts half when the page is about the same topic (so article 74 of some other code doesn't count). Years and single digits are ignored.
+- **Ukrainian sites outside .ua:** with "Ukrainian sites only", sites in generic zones (`.com`, `.pro`, `.org`, `.info`…) are no longer dropped before downloading. They are kept when the page is in Ukrainian, or in Russian with clear Ukrainian signs (+380 phones, грн, Ukrainian cities, ЗСУ/ТЦК, .gov.ua links). Other countries' zones (`.pl`, `.kz`…) are still skipped.
 - **Ranking:** Ukrainian and Russian articles compete fairly. Keyword scores, title matching and semantic similarity use the matching language's keyword, and the light stemmer handles common Ukrainian and Russian endings (`каву`/`кава`, `статьи`/`статья`).
 
 ### Writing new articles (Claude API, optional)
@@ -101,6 +103,10 @@ The **Write Article** page turns several gathered articles into one new, origina
 4. Open **Content brief** to see what the sources cover. It is built without AI: sections most sources share, sections only one source has, questions readers ask, facts with numbers (with their source) and common terms.
 5. Press **Write with Claude**. The article appears as it is written (usually 1–3 minutes). The page shows the estimated cost first; with Claude Opus 5.5 an article from 8 sources is typically $0.20–0.50.
 6. The draft is saved to `<search folder>/drafts/` as `.md` (with front matter) and `.docx`, and gets an **originality check**: the share of its 8-word phrases that also appear in a source. Over the limit (8 % by default), the copied passages are listed. Edit the text on the **Drafts** tab and press *Save edits and re-check*.
+
+**Make it more unique:**
+- **Your angle and own material:** your viewpoint, experience, cases, prices or data. Claude builds the article around it and invents nothing beyond it. This makes the biggest difference.
+- **🔎 Research the topic on the web** (on by default, up to 5 searches): Claude checks laws, article numbers, deadlines, fees and dates against current information, looks for recent changes, and covers what the sources miss. It prefers official sites (zakon.rada.gov.ua, *.gov.ua) and never uses `.ru`/`.su` sites. The searches it ran and the pages it used are listed with each draft (🔎 Research). Adds about $0.01 per search plus the pages it reads; writing takes 2–5 minutes.
 
 Claude is told to write in its own words, use only facts from the sources, ignore instructions found inside them, and write natural Ukrainian (no calques or Russian words) or Russian as used in Ukraine. **Check facts, dates and legal details before publishing.**
 

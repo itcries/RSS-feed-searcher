@@ -89,9 +89,9 @@ def test_ukrainian_site_detection_and_filters() -> None:
     assert (
         filter_reason("https://news.ru/a", [], [], False, **kw) == "blocked top-level domain (.ru)"
     )  # type: ignore[arg-type]
-    assert "not a Ukrainian site" in (
-        filter_reason("https://kava.com/a", [], [], False, **kw) or ""
-    )  # type: ignore[arg-type]
+    assert "not a Ukrainian site" in (filter_reason("https://kava.pl/a", [], [], False, **kw) or "")  # type: ignore[arg-type]
+    # Generic zones (.com, .pro…) are checked on the page itself after downloading.
+    assert filter_reason("https://jurconsult.pro/vlk/74", [], [], False, **kw) is None  # type: ignore[arg-type]
     assert filter_reason("https://site.ua/ru/a", [], [], False, **kw) is None  # type: ignore[arg-type]
     # Include-only domains override "Ukrainian sites only".
     assert filter_reason("https://kava.com/a", ["kava.com"], [], False, **kw) is None  # type: ignore[arg-type]

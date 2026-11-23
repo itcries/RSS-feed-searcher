@@ -74,6 +74,11 @@ def _front_matter(d: Draft, sources: list[Source]) -> str:
         f"originality_verdict: {o.get('verdict', '')}",
         "sources:",
         *[f"  - {q(s.url)}" for s in sources],
+        *(
+            ["research_pages:", *[f"  - {q(p.get('url', ''))}" for p in d.found_pages]]
+            if d.found_pages
+            else []
+        ),
         "---",
         "",
     ]

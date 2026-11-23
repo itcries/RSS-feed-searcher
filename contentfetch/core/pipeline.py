@@ -18,7 +18,13 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
 
 from contentfetch.config import AppConfig, Secrets
-from contentfetch.core.discovery import custom_query_plan, discover, plan_queries
+from contentfetch.core.discovery import (
+    custom_query_plan,
+    discover,
+    is_ukrainian_site,
+    plan_queries,
+    ukrainian_page_reason,
+)
 from contentfetch.core.extract.checks import (
     challenge_reason,
     date_reason,
@@ -36,6 +42,7 @@ from contentfetch.core.extract.extractor import (
 )
 from contentfetch.core.fetch.cache import PageCacheStore
 from contentfetch.core.fetch.fetcher import Fetcher, FetchResult
+from contentfetch.core.rank.specific import precision_queries
 from contentfetch.core.search import SearchError, make_adapter
 from contentfetch.core.urls import domain_of, normalize_url
 from contentfetch.db.models import (
@@ -170,7 +177,12 @@ async def discovery_stage(
             search.include_domains,
             cfg.search.max_queries,
         )
-    queries = list(dict.fromkeys([*custom, *generated]))
+    # Extra queries aimed at specific terms ("74а", "№402") in the keyword and own queries:
+    # without them, engines return general pages on the topic.
+    precise: list[tuple[str, str]] = []
+    for text_, lang in [(search.primary_keyword, langs[0]), *custom]:
+        precise += [(q, lang) for q in precision_queries(text_, lang)]
+    queries = list(dict.fromkeys([*custom, *precise, *generated]))
     blocked = list(dict.fromkeys([*search.blocked_domains, *cfg.rank.blocked_domains]))
     own_client = client is None
     client = client or httpx.AsyncClient()
@@ -356,6 +368,17 @@ async def _process_candidate(
     if reason:
         _skip(engine, cand.id, "extract", reason)
         return
+    if (
+        search.ukrainian_only
+        and not search.include_domains
+        and not is_ukrainian_site(result.final_url, cfg.search.ukrainian_domains)
+    ):
+        # .com/.pro/.org… sites were let through discovery; keep them only if the page
+        # itself is clearly Ukrainian.
+        reason = ukrainian_page_reason(ex.language, page_html, ex.text)
+        if reason:
+            _skip(engine, cand.id, "extract", reason)
+            return
 
     canonical_key = normalize_url(ex.canonical_url or result.final_url)
     async with write_lock:  # canonical-dup check + insert must be atomic across tasks

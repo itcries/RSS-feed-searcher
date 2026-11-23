@@ -324,6 +324,12 @@ with tabs[6]:
         float(wr.max_overlap_percent), step=1.0,
     )  # fmt: skip
     wr.max_tokens = c3.number_input("Max output tokens", 2000, 128000, wr.max_tokens, step=1000)
+    c1, c2 = st.columns([3, 1])
+    wr.research = c1.checkbox(
+        "Research the topic on the web by default (Claude checks facts and finds newer info)",
+        wr.research,
+    )
+    wr.max_searches = c2.number_input("Max searches per article", 1, 20, wr.max_searches)
     st.markdown("**Prompt templates** (article types offered on the Write page)")
     tpl_df = pd.DataFrame([{"name": t.name, "instructions": t.instructions} for t in wr.templates])
     tpl_edited = st.data_editor(
