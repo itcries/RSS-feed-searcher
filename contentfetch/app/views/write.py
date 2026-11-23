@@ -119,6 +119,7 @@ def _new_article(search: Search, sid: int) -> None:
     st.caption(f"{len(chosen_ids)} sources selected. 5–8 good articles usually work best.")
 
     sources = article_sources(engine(), chosen_ids)
+    _combine_box(search, sid, chosen_ids)
 
     st.subheader("2. Article settings")
     lang_codes = list(cfg.languages)
@@ -336,6 +337,48 @@ def _new_article(search: Search, sid: int) -> None:
                 mime="text/markdown", on_click="ignore",
             )  # fmt: skip
         st.caption("Open the **Drafts** tab to review, edit and re-check it.")
+
+
+def _combine_box(search: Search, sid: int, chosen_ids: list[int]) -> None:
+    """The selected articles in one file (Markdown or Word), in the table's order."""
+    from datetime import UTC, datetime
+
+    from contentfetch.core.save import writers
+    from contentfetch.core.save.saver import to_data
+
+    c1, c2, c3 = st.columns([2, 1, 1])
+    if not c1.button(f"📦 One file from the {len(chosen_ids)} selected articles",
+                     key=f"combine-{sid}",
+                     help="All selected articles with a contents list, each with its title, "
+                     "site, date, link and full text."):  # fmt: skip
+        return
+    with Session(engine()) as s:
+        rows = {a.id: a for a in s.exec(select(Article).where(col(Article.id).in_(chosen_ids)))}
+    data = []
+    for n, i in enumerate(chosen_ids, start=1):
+        a = rows.get(i)
+        if a is not None:
+            d = to_data(a)
+            d.number = n
+            data.append(d)
+    title = f"{search.primary_keyword}: {len(data)} статей"
+    md = writers.render_merged_markdown(title, data, datetime.now(UTC))
+    slug = re.sub(r"[^\w]+", "-", search.primary_keyword.lower()).strip("-")[:60] or "articles"
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        docx_path = Path(tmp) / "merged.docx"
+        writers.write_merged_docx(title, data, docx_path)
+        docx_bytes = docx_path.read_bytes()
+    c2.download_button("⬇️ Markdown (.md)", md, file_name=f"{slug}-articles.md",
+                       mime="text/markdown", on_click="ignore", key=f"combine-md-{sid}",
+                       type="primary")  # fmt: skip
+    c3.download_button(
+        "⬇️ Word (.docx)", docx_bytes, file_name=f"{slug}-articles.docx", on_click="ignore",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        key=f"combine-docx-{sid}",
+    )  # fmt: skip
+    st.caption(f"{len(data)} articles · {sum(x.word_count for x in data):,} words in total.")
 
 
 def _chat_mode(search: Search, sid: int, brief: Any, system: str, keyword: str, language: str,
