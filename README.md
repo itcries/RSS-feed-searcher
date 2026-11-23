@@ -53,9 +53,7 @@ This starts Docker and SearXNG if needed, then opens the app at **http://localho
 2. **Results:** when ranking is done, review the table (click headers to sort, filter by score/site/language). The top N are pre-ticked; tick or untick **Save**, preview any article next to its metadata and score breakdown, then press **Save selected**. The **Skipped** tab lists every rejected page with its reason. **Re-run steps** can re-rank, re-extract or search again.
    With **Auto-save** ticked on New Search, the top N are saved without review.
 3. **Library:** search inside every saved article (all words must match; `"quotes"` for a phrase), filter by keyword, site, language and publish date, then open the file, reveal it in Finder, read it inline or open the original.
-4. **Export:** write a search's saved articles again in other formats, regenerate the index files, or download the folder as a ZIP.
-5. **Batch Mode:** upload a TXT (one search per line: `keyword | secondary, secondary`) or CSV (`primary` column, optional `secondary`, `languages` such as `uk ru`, `keyword_ru`/`keyword_uk`, `queries` (own queries separated by `;`), `only_queries`, `ukrainian_only`, `region`, `max_articles`, `date_filter`, `min_words`, `include_domains`, `blocked_domains`). The page has a template to download. Searches run one after another in the background; pause/resume all, retry failed ones, cancel the rest. Jobs continue if you close the browser and resume after a restart.
-6. **Settings:** everything below, plus API keys.
+4. **Settings:** everything below, plus API keys.
 
 ### Output
 

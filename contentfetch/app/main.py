@@ -30,8 +30,6 @@ nav = st.navigation(
         st.Page(PAGES / "ranks.py", title="Rank Tracking", icon="📈"),
         st.Page(PAGES / "competitors.py", title="Site & Competitors", icon="🥊"),
         st.Page(PAGES / "library.py", title="Library", icon="📚"),
-        st.Page(PAGES / "export.py", title="Export", icon="📦"),
-        st.Page(PAGES / "batch.py", title="Batch Mode", icon="🗂️"),
         st.Page(PAGES / "settings.py", title="Settings", icon="⚙️"),
     ]
 )
