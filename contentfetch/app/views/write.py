@@ -242,6 +242,7 @@ def _new_article(search: Search, sid: int) -> None:
             company=Company(about=about, strengths=strengths, author=author, cases=cases,
                             style_sample=style_sample),
             meta=wr.meta, faq=wr.faq,
+            examples=wr.examples,
         )
     )  # fmt: skip
     user = build_user_message(brief, int(per_source))

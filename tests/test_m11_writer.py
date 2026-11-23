@@ -416,3 +416,13 @@ def test_chat_prompt_combines_rules_and_material() -> None:
     assert (
         "«Коротко про головне»" in p and "<source " in p and p.rstrip().endswith("Напиши статтю.")
     )
+
+
+def test_style_examples_in_prompt() -> None:
+    on = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
+                                           add_sources=False))  # fmt: skip
+    off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
+                                            add_sources=False, examples=False))  # fmt: skip
+    assert "## Приклади: як писати і як не писати" in on and "не використовуй їх" in on
+    assert "| Поняття | Що означає | Кого стосується |" in on  # correct table format
+    assert "Приклади: як писати" not in off and len(on) > len(off) + 3000

@@ -213,6 +213,7 @@ class WriterConfig(BaseModel):
     style_sample: str = ""  # a paragraph from our site, for the tone
     meta: bool = True  # Meta title / description before the article
     faq: bool = True  # "Часті питання" block
+    examples: bool = True  # good/bad style examples in the prompt (~1,500 tokens more)
 
 
 class SiteConfig(BaseModel):

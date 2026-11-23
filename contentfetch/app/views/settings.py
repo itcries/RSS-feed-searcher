@@ -359,6 +359,10 @@ with tabs[6]:
     c1, c2 = st.columns(2)
     wr.meta = c1.checkbox("Meta title and description before each article", wr.meta)
     wr.faq = c2.checkbox("«Часті питання» (FAQ) block at the end", wr.faq)
+    wr.examples = st.checkbox(
+        "Include good/bad writing examples in the prompt (≈1,500 tokens more, noticeably better text)",
+        wr.examples,
+    )
     st.markdown("**Prompt templates** (article types offered on the Write page)")
     tpl_df = pd.DataFrame([{"name": t.name, "instructions": t.instructions} for t in wr.templates])
     tpl_edited = st.data_editor(
