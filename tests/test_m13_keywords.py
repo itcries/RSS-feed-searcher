@@ -113,3 +113,38 @@ async def test_difficulty_check_via_searxng() -> None:
     res = await check([("k1", "uk"), ("k2", "uk")], "http://sx", delay=0)
     assert res[0].results == 1 and not res[0].error
     assert "rate-limiting" in res[1].error
+
+
+def test_variants_clusters_and_excel() -> None:
+    import io
+
+    import openpyxl
+
+    from contentfetch.core.keywords import cluster_table, mark_variants, suggested_page, to_excel
+
+    rows = [
+        {"keyword": "оскарження влк", "language": "uk", "popularity": 90, "cluster": "A",
+         "intent": "mixed", "question": False},
+        {"keyword": "влк оскарження", "language": "uk", "popularity": 40, "cluster": "A",
+         "intent": "mixed", "question": False},
+        {"keyword": "оскарження влк ціна", "language": "uk", "popularity": 50, "cluster": "B",
+         "intent": "commercial", "question": False, "difficulty": 20.0},
+        {"keyword": "як оскаржити влк", "language": "uk", "popularity": 60, "cluster": "C",
+         "intent": "informational", "question": True},
+    ]  # fmt: skip
+    mark_variants(rows)
+    assert rows[1]["variant_of"] == "оскарження влк" and rows[0]["variant_of"] == ""
+    table = {c["cluster"]: c for c in cluster_table(rows)}
+    assert table["A"]["keywords"] == 2 and table["A"]["main_keyword"] == "оскарження влк"
+    assert table["B"]["suggested_page"] == "Service / landing page"
+    assert table["B"]["priority"] == round(50 * 0.8 * 1.2, 1) and table["B"]["avg_difficulty"] == 20
+    assert suggested_page("informational", 3, 6) == "Article + FAQ"
+    wb = openpyxl.load_workbook(io.BytesIO(to_excel(rows)))
+    assert wb.sheetnames == ["Keywords", "Clusters", "Questions"]
+    assert wb["Keywords"].max_row == 5 and wb["Questions"].max_row == 2
+
+
+def test_modifier_expansion() -> None:
+    ex = expansions("оскарження влк", "uk", alphabet=False, modifiers=True)
+    assert ("оскарження влк ціна", "modifier") in ex and ("оскарження влк київ", "modifier") in ex
+    assert not any(label == "modifier" for _, label in expansions("x", "uk", alphabet=False))

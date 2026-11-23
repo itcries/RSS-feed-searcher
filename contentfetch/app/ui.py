@@ -175,3 +175,10 @@ def progress_panel(search_id: int) -> None:
 def wait_briefly() -> None:
     """Tiny pause so a just-enqueued job is visible on the next render."""
     time.sleep(0.2)
+
+
+def page_header(title: str, caption: str = "") -> None:
+    """Consistent page title + one-line explanation."""
+    st.title(title)
+    if caption:
+        st.caption(caption)

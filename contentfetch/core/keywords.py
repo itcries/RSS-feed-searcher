@@ -24,6 +24,14 @@ QUESTION_PREFIXES: dict[str, list[str]] = {
     "ru": ["как", "что", "можно ли", "когда", "сколько", "где", "почему", "какой", "зачем", "кто"],
     "en": ["how", "what", "can", "when", "how much", "where", "why", "which", "who"],
 }
+# Commercial and local modifiers: what people add when they are ready to act.
+MODIFIERS: dict[str, list[str]] = {
+    "uk": ["адвокат", "юрист", "ціна", "вартість", "консультація", "онлайн", "зразок",
+           "через суд", "київ", "львів", "одеса", "харків", "дніпро", "вінниця"],
+    "ru": ["адвокат", "юрист", "цена", "стоимость", "консультация", "онлайн", "образец",
+           "через суд", "киев", "львов", "одесса", "харьков", "днепр", "винница"],
+    "en": ["lawyer", "cost", "consultation", "online", "template"],
+}  # fmt: skip
 ALPHABETS: dict[str, str] = {
     "uk": "абвгґдеєжзиіїйклмнопрстуфхцчшщюя",
     "ru": "абвгдежзиклмнопрстуфхцчшщэюя",
@@ -134,11 +142,15 @@ class Autocomplete:
         )
 
 
-def expansions(seed: str, language: str, alphabet: bool = True) -> list[tuple[str, str]]:
+def expansions(
+    seed: str, language: str, alphabet: bool = True, modifiers: bool = False
+) -> list[tuple[str, str]]:
     """(query to autocomplete, source label) for one seed."""
     seed = _normalize(seed)
     out = [(seed, "seed"), (seed + " ", "seed")]
     out += [(f"{p} {seed}", "question") for p in QUESTION_PREFIXES.get(language, [])]
+    if modifiers:
+        out += [(f"{seed} {m}", "modifier") for m in MODIFIERS.get(language, [])]
     if alphabet:
         out += [(f"{seed} {ch}", "alphabet") for ch in ALPHABETS.get(language, "")]
     return out
@@ -154,10 +166,11 @@ async def research(
     base_url: str,
     *,
     alphabet: bool = True,
+    modifiers: bool = False,
     deep: bool = False,
     deep_top: int = 15,
     client: httpx.AsyncClient | None = None,
-    progress: Callable[[int, int], None] | None = None,
+    progress: Callable[[int, int], Any] | None = None,
 ) -> tuple[list[Keyword], int]:
     """Expand ``{language: seed}``; returns keywords (most popular first) and the error count."""
     own = client is None
@@ -203,7 +216,7 @@ async def research(
             (q, lang, label)
             for lang, seed in seeds.items()
             if seed.strip()
-            for q, label in expansions(seed, lang, alphabet)
+            for q, label in expansions(seed, lang, alphabet, modifiers)
         ]
         await run(level1)
         if deep:
@@ -311,3 +324,113 @@ def _embed(texts: list[str]) -> Any:
         return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
     except Exception:
         return None
+
+
+# --------------------------------------------------------------------------- analysis & export
+
+INTENT_WEIGHT = {"commercial": 1.2, "informational": 1.0, "mixed": 0.9, "navigational": 0.3}
+
+
+def word_order_key(keyword: str) -> tuple[str, ...]:
+    """Same words in another order or case ("влк оскарження" = "оскарження влк")."""
+    return tuple(sorted(tokenize(keyword, drop_stopwords=True)))
+
+
+def mark_variants(rows: list[dict[str, Any]]) -> None:
+    """Sets ``variant_of`` on rows that only reorder a more popular keyword's words."""
+    best: dict[tuple[str, ...], dict[str, Any]] = {}
+    for r in sorted(rows, key=lambda r: -float(r.get("popularity") or 0)):
+        key = (r.get("language", ""), *word_order_key(r["keyword"]))
+        if key in best:
+            r["variant_of"] = best[key]["keyword"]
+        else:
+            best[key] = r
+            r["variant_of"] = ""
+
+
+def suggested_page(intent: str, questions: int, size: int) -> str:
+    if intent == "commercial":
+        return "Service / landing page"
+    if intent == "navigational":
+        return "Skip (brand / official site)"
+    if questions >= max(2, size // 3):
+        return "Article + FAQ"
+    return "Article" if size > 1 else "FAQ answer / section"
+
+
+def cluster_table(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per topic cluster: size, main keyword, popularity, difficulty, intent, page type,
+    priority (popularity × ease × business value of the intent)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(r.get("cluster") or r["keyword"], []).append(r)
+    out = []
+    for name, rs in groups.items():
+        rs = sorted(rs, key=lambda r: -float(r.get("popularity") or 0))
+        kds = [float(r["difficulty"]) for r in rs
+               if r.get("difficulty") is not None and r["difficulty"] == r["difficulty"]]  # fmt: skip
+        intents: dict[str, int] = {}
+        for r in rs:
+            intents[r.get("intent", "mixed")] = intents.get(r.get("intent", "mixed"), 0) + 1
+        intent = max(intents, key=lambda k: (intents[k], INTENT_WEIGHT.get(k, 0)))
+        if intents.get("commercial", 0) >= max(1, len(rs) // 4):
+            intent = "commercial"  # a few "ціна/адвокат" queries make it a money topic
+        questions = sum(1 for r in rs if r.get("question"))
+        top = float(rs[0].get("popularity") or 0)
+        kd = sum(kds) / len(kds) if kds else None
+        ease = (100 - kd) / 100 if kd is not None else 0.5
+        out.append({
+            "cluster": name,
+            "main_keyword": rs[0]["keyword"],
+            "keywords": len(rs),
+            "top_popularity": round(top, 1),
+            "total_popularity": round(sum(float(r.get("popularity") or 0) for r in rs), 1),
+            "avg_difficulty": round(kd, 1) if kd is not None else None,
+            "intent": intent,
+            "questions": questions,
+            "suggested_page": suggested_page(intent, questions, len(rs)),
+            "priority": round(top * ease * INTENT_WEIGHT.get(intent, 1.0), 1),
+            "all_keywords": "; ".join(r["keyword"] for r in rs),
+        })  # fmt: skip
+    out.sort(key=lambda r: -r["priority"])
+    return out
+
+
+KEYWORD_COLUMNS = ["keyword", "popularity", "difficulty", "kd_label", "opportunity", "intent",
+                   "question", "cluster", "variant_of", "on_our_site", "words", "language",
+                   "hits", "best_position", "sources"]  # fmt: skip
+
+
+def keywords_frame(rows: list[dict[str, Any]]) -> Any:
+    import pandas as pd
+
+    df = pd.DataFrame(rows)
+    for c in KEYWORD_COLUMNS:
+        if c not in df.columns:
+            df[c] = None
+    df = df[KEYWORD_COLUMNS].copy()
+    df["sources"] = df["sources"].map(lambda v: ", ".join(v) if isinstance(v, list) else v)
+    return df
+
+
+def to_excel(rows: list[dict[str, Any]], title: str = "Keywords") -> bytes:
+    """Workbook with sheets Keywords, Clusters, Questions (filters and frozen header row)."""
+    import io
+
+    import pandas as pd
+
+    kw = keywords_frame(rows)
+    cl = pd.DataFrame(cluster_table(rows))
+    qs = kw[kw["question"] == True]  # noqa: E712
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in (("Keywords", kw), ("Clusters", cl), ("Questions", qs)):
+            df.to_excel(xw, sheet_name=name, index=False)
+            ws = xw.sheets[name]
+            ws.freeze_panes = "A2"
+            if ws.max_row > 1:
+                ws.auto_filter.ref = ws.dimensions
+            for col in ws.columns:
+                width = max(len(str(c.value or "")) for c in col[:200])
+                ws.column_dimensions[col[0].column_letter].width = min(60, max(10, width + 2))
+    return buf.getvalue()
