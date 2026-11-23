@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -26,7 +27,12 @@ from contentfetch.core.write.drafts import (
     list_drafts,
     save_draft,
 )
-from contentfetch.core.write.prompts import build_system_prompt, build_user_message
+from contentfetch.core.write.prompts import (
+    Company,
+    PromptOptions,
+    build_system_prompt,
+    build_user_message,
+)
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
 
 VERDICT = {
@@ -141,6 +147,39 @@ def _new_article(search: Search, sid: int) -> None:
         "Length (words)", 200, 6000, brief.target_words, step=100, key=f"write-words-{sid}",
         help="Suggested from the length of the chosen sources.",
     )  # fmt: skip
+    suggested = [
+        q
+        for q in dict.fromkeys(
+            [*search.secondary_keywords, *(search.custom_queries or []),
+             *(search.keyword_variants or {}).values()]
+        )
+        if q.strip() and q.strip().lower() != (keyword or "").strip().lower()
+        and not re.match(r"^(uk|ru|en):", q.strip())
+    ]  # fmt: skip
+    seo_txt = st.text_area(
+        "SEO keys (one per line; the main keyword is added automatically)",
+        "\n".join(suggested), key=f"write-seo-{sid}-{language}", height=100,
+        help="Extra phrases to use 1–2 times each. Prefilled from your secondary keywords and "
+        "own queries; add phrases from your SEO tool.",
+    )  # fmt: skip
+    seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
+    wr = cfg.writer
+    with st.expander("🏢 Company, author and our cases (E-E-A-T)", expanded=not wr.cases):
+        st.caption(
+            "Defaults come from Settings → Writing; changes here apply to this article only."
+        )
+        about = st.text_area("About the company (for the call to action)", wr.company_about,
+                             key=f"write-about-{sid}")  # fmt: skip
+        author = st.text_input("Author / expert", wr.author, key=f"write-author-{sid}",
+                               placeholder="Адвокат …, … років практики у військовому праві")  # fmt: skip
+        cases = st.text_area(
+            "Our cases (real examples of our work; Claude uses only what is written here)",
+            wr.cases, key=f"write-cases-{sid}", height=120,
+            placeholder="Клієнта визнали непридатним за пунктом «а» статті 74, але ТЦК не "
+            "вніс дані до реєстру. Ми подали позов; суд зобовʼязав… (без персональних даних)",
+        )  # fmt: skip
+        style_sample = st.text_area("Sample of our text, for the tone (optional)",
+                                    wr.style_sample, key=f"write-style-{sid}")  # fmt: skip
     notes = st.text_area(
         "Your notes for Claude (optional)",
         key=f"write-notes-{sid}",
@@ -185,9 +224,13 @@ def _new_article(search: Search, sid: int) -> None:
         )
 
     system = build_system_prompt(
-        language=language, keyword=keyword, template=template, words=int(words),
-        add_sources=add_sources, notes=notes, angle=angle, research=research,
-        max_searches=int(max_searches),
+        PromptOptions(
+            language=language, keyword=keyword, template=template, words=int(words),
+            add_sources=add_sources, notes=notes, angle=angle, research=research,
+            max_searches=int(max_searches), seo_keys=seo_keys, key_terms=brief.key_terms[:12],
+            company=Company(about=about, author=author, cases=cases, style_sample=style_sample),
+            meta=wr.meta, faq=wr.faq,
+        )
     )  # fmt: skip
     user = build_user_message(brief, int(per_source))
     with st.expander("Prompt that will be sent (copy it to use in claude.ai instead)"):
@@ -301,6 +344,12 @@ with tab_drafts:
                             st.markdown(
                                 f"- [{page.get('title') or page.get('url')}]({page.get('url')})"
                             )
+            if d.meta_title or d.meta_description:
+                st.markdown(
+                    f"**Meta title** ({len(d.meta_title)} chars): {d.meta_title}  \n"
+                    f"**Meta description** ({len(d.meta_description)} chars): "
+                    f"{d.meta_description}"
+                )
             st.markdown(
                 f"**Originality:** {VERDICT.get(str(o.get('verdict')), 'not checked')}  \n"
                 f"Max overlap with one source: **{o.get('max_percent', 0)}%** "

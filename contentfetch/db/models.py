@@ -214,3 +214,5 @@ class Draft(SQLModel, table=True):
     searches: int = 0  # web searches Claude ran while researching
     search_queries: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     found_pages: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSON))
+    meta_title: str = ""
+    meta_description: str = ""

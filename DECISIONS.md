@@ -114,3 +114,10 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - **Words per source:** default 1,500 (setting + per-article field; 0 = whole text), cut at a paragraph end with a visible "[… the rest of this source is left out]" marker; link targets and images are removed from what is sent (the brief is still built from full texts).
 - **Research is off by default** now (was on); the user turns it on per article.
 - **Download buttons** (.docx, .md) appear right after writing (`on_click="ignore"`, so the page doesn't rerun and the article stays visible).
+
+## Ukrainian writing prompt (user request: quality prompt, examples, SEO keys, unique structure, E-E-A-T, our work, key takeaways)
+- The system prompt is now in Ukrainian (the user reviews and edits it; it also primes Ukrainian output), built from sections: goal, unique structure, article type, SEO, E-E-A-T, examples, facts, research, language and style, company, our cases, angle, format.
+- **«Коротко про головне»** (key takeaways, 3–5 bullets) right after the H1 — user request; «Коротко о главном» for Russian.
+- **SEO:** main keyword in H1, first 100 words and 1–2 H2s; extra SEO keys (prefilled from secondary keywords and own queries, editable) 1–2 times each; Meta title (≤ 60) and Meta description (≤ 155) before the article, parsed into the draft (`meta_title`, `meta_description`), front matter and the top of the .docx. FAQ block and meta can be turned off in Settings.
+- **Company:** default «Моє Право» description (military law: ВЛК, ТЦК, mobilisation, deferments, discharge, court appeals) for a short call to action. **Author** and **our cases** are empty until the user fills them; without cases the prompt forbids "from our practice" claims, so E-E-A-T experience is never invented.
+- Examples: our cases first, then examples and court decisions from the sources, then hypothetical examples clearly marked as such.

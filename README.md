@@ -112,6 +112,8 @@ The **Write Article** page turns several gathered articles into one new, origina
 
 Claude is told to write in its own words, use only facts from the sources, ignore instructions found inside them, and write natural Ukrainian (no calques or Russian words) or Russian as used in Ukraine. **Check facts, dates and legal details before publishing.**
 
+Every article starts with a **«Коротко про головне»** block (key takeaways), uses your **SEO keys** (one per line on the Write page), and comes with a **Meta title and description** (shown on the Drafts tab, saved in the .md front matter and at the top of the .docx). For E-E-A-T, fill in **Settings → Writing (Claude) → Company, author and cases**: the company description (prefilled for «Моє Право»), the author/expert, and real cases from your practice. Claude uses cases only as written and never invents them; without cases it doesn't claim "our practice".
+
 Edit the article types in **Settings → Writing (Claude)**: each template is a name plus instructions (four Ukrainian templates are included: SEO article, how-to, review/comparison, short news). The model (Opus 5.5, Sonnet 5.5 or Haiku 5.5), effort, source limit and originality limit are set there too. The **Prompt** expander on the Write page shows exactly what is sent, so you can also copy it into claude.ai by hand.
 
 ---

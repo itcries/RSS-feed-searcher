@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from sqlalchemy.engine import Engine
@@ -44,6 +45,32 @@ def article_sources(engine: Engine, ids: list[int]) -> list[Source]:
     return out
 
 
+_META = re.compile(
+    r"^\s*\**\s*meta[ _-]?(title|description)\s*\**\s*:\s*\**\s*(.+?)\s*\**\s*$", re.I
+)
+
+
+def split_meta(markdown: str) -> tuple[str, str, str]:
+    """(meta title, meta description, the article without those lines) from Claude's output."""
+    title = desc = ""
+    lines = markdown.strip().splitlines()
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or _META.match(lines[i])):
+        m = _META.match(lines[i])
+        if m:
+            if m.group(1).lower() == "title":
+                title = m.group(2).strip()
+            else:
+                desc = m.group(2).strip()
+        i += 1
+    if not (title or desc):
+        return "", "", markdown.strip()
+    body = "\n".join(lines[i:]).strip()
+    if body.startswith("---"):
+        body = body[3:].strip()
+    return title, desc, body
+
+
 def split_title(markdown: str) -> tuple[str, str]:
     """(title from the first ``# `` line, rest of the article)."""
     lines = markdown.strip().splitlines()
@@ -65,6 +92,8 @@ def _front_matter(d: Draft, sources: list[Source]) -> str:
     lines = [
         "---",
         f"title: {q(d.title)}",
+        f"meta_title: {q(d.meta_title)}",
+        f"meta_description: {q(d.meta_description)}",
         f"keyword: {q(d.keyword)}",
         f"language: {d.language}",
         f"template: {q(d.template)}",
@@ -111,6 +140,12 @@ def write_files(
     doc = Document()
     title, body = split_title(d.markdown)
     doc.core_properties.title = (title or d.keyword)[:250]
+    if d.meta_title or d.meta_description:
+        seo = doc.add_paragraph()
+        seo.add_run("Meta title: ").bold = True
+        seo.add_run(d.meta_title + "\n")
+        seo.add_run("Meta description: ").bold = True
+        seo.add_run(d.meta_description)
     doc.add_heading(title or d.keyword, level=0)
     writers._add_markdown(doc, body)
     doc.save(str(md_path.with_suffix(".docx")))
@@ -120,7 +155,10 @@ def write_files(
 def save_draft(
     engine: Engine, cfg: AppConfig, search: Search, d: Draft, sources: list[Source]
 ) -> Draft:
-    """Insert or update ``d``; refreshes title, originality and the files."""
+    """Insert or update ``d``; refreshes title, meta, originality and the files."""
+    meta_title, meta_desc, body = split_meta(d.markdown)
+    if meta_title or meta_desc:
+        d.meta_title, d.meta_description, d.markdown = meta_title, meta_desc, body
     title, _ = split_title(d.markdown)
     d.title = title or d.title or d.keyword
     recheck(d, sources, cfg.writer.max_overlap_percent)

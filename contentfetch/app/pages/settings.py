@@ -337,6 +337,21 @@ with tabs[6]:
         wr.research,
     )
     wr.max_searches = c2.number_input("Max searches per article", 1, 20, wr.max_searches)
+    st.markdown("**Company, author and cases** (used in every article; editable per article)")
+    wr.company_about = st.text_area("About the company (for the call to action)", wr.company_about)
+    wr.author = st.text_input(
+        "Author / expert", wr.author,
+        placeholder="Адвокат …, … років практики у військовому праві",
+    )  # fmt: skip
+    wr.cases = st.text_area(
+        "Our cases (real examples of our work, one per paragraph, without personal data). "
+        "Claude uses only what is written here and never invents cases.",
+        wr.cases, height=150,
+    )  # fmt: skip
+    wr.style_sample = st.text_area("Sample of our text, for the tone (optional)", wr.style_sample)
+    c1, c2 = st.columns(2)
+    wr.meta = c1.checkbox("Meta title and description before each article", wr.meta)
+    wr.faq = c2.checkbox("«Часті питання» (FAQ) block at the end", wr.faq)
     st.markdown("**Prompt templates** (article types offered on the Write page)")
     tpl_df = pd.DataFrame([{"name": t.name, "instructions": t.instructions} for t in wr.templates])
     tpl_edited = st.data_editor(

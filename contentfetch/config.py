@@ -188,6 +188,17 @@ class WriterConfig(BaseModel):
     research: bool = False
     max_searches: int = Field(5, ge=1, le=20)
     templates: list[PromptTemplate] = Field(default_factory=_default_templates)
+    # The company's own material (E-E-A-T, call to action). Filled in Settings → Writing.
+    company_about: str = (
+        "Юридична компанія «Моє Право». Наші адвокати спеціалізуються на військових питаннях: "
+        "ВЛК, ТЦК, мобілізація, відстрочки, звільнення з військової служби, оскарження рішень "
+        "у суді."
+    )
+    author: str = ""  # e.g. "Адвокат Іван Петренко, 8 років практики у військовому праві"
+    cases: str = ""  # real examples of our work, one per paragraph
+    style_sample: str = ""  # a paragraph from our site, for the tone
+    meta: bool = True  # Meta title / description before the article
+    faq: bool = True  # "Часті питання" block
 
 
 class LoggingConfig(BaseModel):
