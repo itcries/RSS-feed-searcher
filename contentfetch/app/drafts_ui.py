@@ -30,7 +30,7 @@ def rewrite_box(d: Draft, search: Search) -> None:
     api_key = get_secrets().get("anthropic")
     with st.form(key=f"rewrite-form-{d.id}"):
         comments = st.text_area(
-            "Your comments", height=160,
+            "What to change (comments, corrections, text to add or remove)", height=160,
             placeholder="напр.: Скороти вступ до 2 речень. У розділі про строки додай таблицю. "
             "Тон більш простий, звертайся на «ви». Прибери абзац про штрафи ТЦК.",
         )  # fmt: skip
@@ -107,7 +107,7 @@ def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
     )
     if show_search:
         label += f" · search: {search.primary_keyword}"
-    with st.expander(label):
+    with st.expander(label, expanded=bool(st.session_state.get(f"rewrite-open-{d.id}"))):
         st.caption(
             f"{d.template} · {MODELS.get(d.model, (d.model,))[0]} · "
             f"{o.get('words', 0)} words · cost ${d.cost_usd:.2f} · {len(d.source_ids)} sources"
@@ -146,9 +146,7 @@ def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
             st.markdown("**Phrases repeated word for word from sources:**")
             for p in passages:
                 st.markdown(f"> {p}")
-        view, edit, redo = st.tabs(["Preview", "Edit", "✍️ Rewrite with my comments"])
-        with redo:
-            rewrite_box(d, search)
+        view, edit = st.tabs(["Preview", "Edit"])
         with view:
             st.markdown(d.markdown)
         with edit:
@@ -161,7 +159,8 @@ def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
                 save_draft(engine(), cfg, search, d, article_sources(engine(), d.source_ids))
                 st.toast("Saved and re-checked")
                 st.rerun()
-        c1, c2, c3, c4 = st.columns(4)
+        open_key = f"rewrite-open-{d.id}"
+        c1, c2, c3, c4, c5 = st.columns([1, 1, 2, 1.4, 1.4])
         md_path = Path(d.path) if d.path else None
         if md_path and md_path.exists():
             c1.download_button(
@@ -175,10 +174,20 @@ def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
                     key=f"dl-docx-{d.id}", on_click="ignore",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 )  # fmt: skip
-            if c3.button("📂 Show in Finder", key=f"finder-{d.id}"):
-                open_in_finder(md_path, reveal=True)
-        if c4.button("Remove from list", key=f"rm-draft-{d.id}",
+        if c3.button(
+            "✖ Close corrections" if st.session_state.get(open_key) else "✍️ Rewrite with corrections",
+            key=f"rewrite-toggle-{d.id}", type="primary",
+            help="Write what to change; Claude rewrites the text and saves it as a new version.",
+        ):  # fmt: skip
+            st.session_state[open_key] = not st.session_state.get(open_key, False)
+            st.rerun()
+        if md_path and md_path.exists() and c4.button("📂 Show in Finder", key=f"finder-{d.id}"):
+            open_in_finder(md_path, reveal=True)
+        if c5.button("Remove from list", key=f"rm-draft-{d.id}",
                      help="Removes it from the app; the files stay on disk."):  # fmt: skip
             assert d.id is not None
             delete_draft(engine(), d.id)
             st.rerun()
+        if st.session_state.get(open_key):
+            st.markdown("#### ✍️ Your corrections")
+            rewrite_box(d, search)
