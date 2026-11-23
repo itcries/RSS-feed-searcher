@@ -219,7 +219,7 @@ class SiteConfig(BaseModel):
     """Our website: own-site check, internal links, rank tracking, competitor gaps."""
 
     url: str = ""  # e.g. https://moepravo.ua
-    max_pages: int = Field(400, ge=10, le=5000)  # pages read from the sitemap when indexing
+    max_pages: int = Field(200, ge=10, le=5000)  # pages read from the sitemap when indexing
     competitors: list[str] = Field(default_factory=list)  # domains for the gap analysis
     track_weekly: bool = True  # check positions of tracked keywords once a week
     rank_pages: int = Field(3, ge=1, le=5)  # result pages scanned per keyword (10 each)
