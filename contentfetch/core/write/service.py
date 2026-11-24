@@ -10,7 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from contentfetch.config import AppConfig
-from contentfetch.core.sites import link_candidates, site_pages
+from contentfetch.core.sites import KIND_LABEL, _topic_stems, link_candidates, page_kind, site_pages
 from contentfetch.core.write.brief import Brief, build_brief
 from contentfetch.core.write.claude import ArticleStream, WriterError, WriteResult, make_client
 from contentfetch.core.write.drafts import article_sources, save_draft
@@ -28,11 +28,39 @@ log = logging.getLogger(__name__)
 def internal_links(
     engine: Engine, cfg: AppConfig, text: str, limit: int = 10
 ) -> list[tuple[str, str]]:
-    """(title, url) of our pages to link from an article about ``text`` (from the sitemap index)."""
+    """(«[type] title», url) of our pages to link from an article about ``text``.
+
+    Types: [послуга] service page, [кейс] case, [стаття] other article/page — read from the
+    sitemap index (refresh it with ``sync_site`` first).
+    """
     if not cfg.site.url:
         return []
     pages = site_pages(engine, own=True)
-    return [(m.title, m.url) for m in link_candidates(text, pages, limit)]
+    return [(f"[{KIND_LABEL[page_kind(m.url)]}] {m.title}", m.url)
+            for m in link_candidates(text, pages, limit)]  # fmt: skip
+
+
+def other_topics(engine: Engine, keyword: str, text: str, limit: int = 6) -> list[str]:
+    """Our planned / drafted articles on neighbouring topics (separate clusters, no URL yet)."""
+    from contentfetch.db.models import PlanItem
+
+    words = _topic_stems(text)
+    kw = keyword.strip().lower()
+    with Session(engine) as s:
+        names = [i.main_keyword for i in s.exec(select(PlanItem)).all()]
+        names += [d.keyword for d in s.exec(select(Draft)).all()]
+    seen: set[str] = set()
+    scored: list[tuple[int, str]] = []
+    for n in names:
+        key = n.strip().lower()
+        if not key or key == kw or key in seen:
+            continue
+        seen.add(key)
+        common = len(words & _topic_stems(n))
+        if common >= 1:
+            scored.append((common, n.strip()))
+    scored.sort(key=lambda x: -x[0])
+    return [n for _, n in scored[:limit]]
 
 
 def best_sources(engine: Engine, search_id: int, n: int = 6, min_score: float = 30) -> list[int]:
@@ -72,6 +100,7 @@ def options_for(
         seo_keys=seo_keys,
         lsi=brief.lsi_phrases,
         internal_links=internal_links(engine, cfg, f"{keyword} {outline}"),
+        other_topics=other_topics(engine, keyword, f"{keyword} {outline}"),
         company=Company(
             about=wr.company_about,
             strengths=wr.strengths,

@@ -173,7 +173,7 @@ def test_internal_links_and_translation_prompts() -> None:
                                           add_sources=False,
                                           internal_links=[("Оскарження ВЛК", "https://ex.ua/a")]))  # fmt: skip
     assert "## Внутрішня перелінковка" in p and "https://ex.ua/a" in p
-    assert "сторінку нашої послуги" in p and "не «тут»" in p
+    assert "посилання на [послугу]" in p and "не «тут»" in p
     t = build_translation_prompt("ru", "обжалование ВВК")
     assert (
         "Адаптуй статтю російською" in t and "«обжалование ВВК»" in t and "«Коротко о главном»" in t
@@ -427,3 +427,47 @@ def test_exact_match_and_key_rules() -> None:
                                           add_sources=False, seo_keys=["інший ключ"]))  # fmt: skip
     assert "Пряме входження" in p and "Розбавлені входження" in p and "150–250" in p
     assert "щонайменше одне пряме входження" in p
+
+
+@respx.mock
+async def test_sync_site_adds_new_and_removes_gone_pages(engine, cfg: AppConfig) -> None:
+    with Session(engine) as s:
+        s.add(SitePage(site="ex.ua", own=True, url="https://ex.ua/old", title="Стара сторінка"))
+        s.add(SitePage(site="ex.ua", own=True, url="https://ex.ua/blog/a", title="Стаття А"))
+        s.commit()
+    sm = b"""<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://ex.ua/blog/a</loc></url><url><loc>https://ex.ua/blog/raport</loc></url></urlset>"""
+    respx.get("https://ex.ua/robots.txt").mock(return_value=httpx.Response(
+        200, text="Sitemap: https://ex.ua/sitemap.xml", headers={"content-type": "text/plain"}))  # fmt: skip
+    route = respx.get("https://ex.ua/sitemap.xml").mock(return_value=httpx.Response(
+        200, content=sm, headers={"content-type": "application/xml"}))  # fmt: skip
+    respx.get("https://ex.ua/blog/raport").mock(return_value=httpx.Response(
+        200, html=_page("Як подати та підготувати рапорт", "Як подати рапорт на звільнення")))  # fmt: skip
+    added, removed, total = await sites.sync_site(engine, cfg, "ex.ua")
+    assert (added, removed, total) == (1, 1, 2)
+    assert {p.url for p in sites.site_pages(engine, own=True)} == {
+        "https://ex.ua/blog/a", "https://ex.ua/blog/raport"}  # fmt: skip
+    await sites.sync_site(engine, cfg, "ex.ua")
+    assert route.call_count == 2  # the sitemap itself is never served from the cache
+
+
+def test_other_topics_and_cluster_prompt(engine) -> None:
+    from contentfetch.core.write.service import other_topics
+
+    with Session(engine) as s:
+        for k in ("відстрочка по догляду за батьками", "звільнення з військової служби",
+                  "розлучення через суд"):  # fmt: skip
+            s.add(PlanItem(main_keyword=k, keywords=[k]))
+        s.commit()
+    topics = other_topics(engine, "звільнення з військової служби",
+                          "звільнення з військової служби догляд за батьками рапорт")  # fmt: skip
+    assert topics == ["відстрочка по догляду за батьками"]  # itself and unrelated topics left out
+    p = build_system_prompt(PromptOptions(
+        language="uk", keyword="звільнення", template="", words=900, add_sources=False,
+        internal_links=[("[стаття] Як подати рапорт", "https://ex.ua/blog/raport")],
+        other_topics=topics,
+    ))  # fmt: skip
+    assert "## Межі статті (кластер)" in p and "Не дублюй їх" in p
+    assert (
+        "відстрочка по догляду за батьками" in p and "Сторінки:\n- [стаття] Як подати рапорт" in p
+    )

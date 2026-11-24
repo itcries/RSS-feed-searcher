@@ -187,6 +187,13 @@ async def run_plan_job(
         set_status(engine, item_id, "failed", "no Claude API key (Settings → Writing)")
         return
     set_status(engine, item_id, "writing")
+    if cfg.site.url:  # fresh sitemap: links to articles published since the last index
+        from contentfetch.core.sites import sync_site
+
+        try:
+            await sync_site(engine, cfg, cfg.site.url)
+        except Exception:  # writing still works with the last index
+            pass
     with Session(engine) as s:
         search = s.get(Search, job.search_id)
     assert search is not None

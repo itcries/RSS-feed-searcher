@@ -113,7 +113,8 @@ async def discover_urls(fetcher: Fetcher, site: str, limit: int) -> list[tuple[s
         for line in robots.body.decode("utf-8", "replace").splitlines():
             if line.lower().startswith("sitemap:"):
                 queue.append(line.split(":", 1)[1].strip())
-    queue += [site + p for p in SITEMAP_PATHS]
+    if not queue:  # robots.txt names no sitemap: try the usual places
+        queue = [site + p for p in SITEMAP_PATHS]
     seen: set[str] = set()
     pages: dict[str, str] = {}
     while queue and len(pages) < limit and len(seen) < 60:
@@ -422,3 +423,42 @@ def link_candidates(text: str, pages: list[SitePage], limit: int = 10) -> list[M
         if page_kind(p.url) == "page":
             add(p, sc)
     return out
+
+
+async def sync_site(engine: Engine, cfg: AppConfig, site: str, own: bool = True,
+                    limit: int | None = None) -> tuple[int, int, int]:  # fmt: skip
+    """Re-read the sitemap now (never from cache) and update the index incrementally.
+
+    New pages get their title/H1/description fetched; pages gone from the sitemap are
+    removed; known pages are kept as they are. Returns (added, removed, total).
+    """
+    site = normalize_site(site)
+    host = domain_of(site)
+    limit = limit or cfg.site.max_pages
+    with Session(engine) as s:
+        known = {p.url: p for p in s.exec(select(SitePage).where(SitePage.site == host)).all()}
+    async with Fetcher(cfg.fetch) as fresh:  # no cache: the sitemap must be current
+        urls = dict(await discover_urls(fresh, site, limit))
+    if not urls:
+        return 0, 0, len(known)
+    new = [u for u in urls if u not in known]
+    gone = [u for u in known if u not in urls]
+    rows: list[SitePage] = []
+    if new:
+        async with Fetcher(cfg.fetch, PageCacheStore(engine, cfg.fetch.cache_days)) as fetcher:
+            for url in new:
+                r = await fetcher.fetch(url)
+                if r.ok and not r.is_pdf:
+                    title, h1, desc = page_meta(r.body.decode("utf-8", "replace"), url)
+                    rows.append(SitePage(site=host, own=own, url=url, title=title, h1=h1,
+                                         description=desc, lastmod=urls[url]))  # fmt: skip
+    with Session(engine) as s:
+        if gone:
+            s.exec(delete(SitePage).where(col(SitePage.url).in_(gone)))
+        for row in rows:
+            s.add(row)
+        s.commit()
+    return len(rows), len(gone), len(known) - len(gone) + len(rows)
+
+
+KIND_LABEL = {"service": "послуга", "case": "кейс", "page": "стаття"}

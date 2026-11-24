@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from contentfetch.app.drafts_ui import VERDICT, render_draft
 from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
+from contentfetch.core.sites import sync_site
 from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
     MODELS,
@@ -35,7 +37,7 @@ from contentfetch.core.write.prompts import (
     build_system_prompt,
     build_user_message,
 )
-from contentfetch.core.write.service import internal_links
+from contentfetch.core.write.service import internal_links, other_topics
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
 
 st.title("✍️ Write Article")
@@ -203,15 +205,25 @@ def _new_article(search: Search, sid: int) -> None:
 
     key = f"prompt-{sid}"
     if created:
+        if cfg.site.url:
+            with st.spinner("Reading your sitemap for internal links…"):
+                try:
+                    added, removed, total = asyncio.run(sync_site(engine(), cfg, cfg.site.url))
+                    note = f"Sitemap read: {total} pages"
+                    note += f", {added} new" if added else ""
+                    note += f", {removed} removed" if removed else ""
+                except Exception as e:  # the prompt still works with the last index
+                    note = f"Sitemap not read ({type(e).__name__}); using the last index."
+                st.session_state[f"sitemap-{sid}"] = note
         brief = build_brief(keyword or search.primary_keyword, sources)
-        links = internal_links(
-            engine(),
-            cfg,
+        topic_text = (
             f"{keyword} {' '.join(seo_txt.splitlines())} "
             + " ".join(i.heading for i in brief.outline[:10])
             + " "
-            + " ".join(brief.lsi_phrases),
+            + " ".join(brief.lsi_phrases)
         )
+        links = internal_links(engine(), cfg, topic_text)
+        neighbours = other_topics(engine(), keyword, topic_text)
         seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
         template = next((t.instructions for t in templates if t.name == tpl_name), "")
         system = build_system_prompt(
@@ -219,7 +231,7 @@ def _new_article(search: Search, sid: int) -> None:
                 language=language, keyword=keyword, template=template, words=int(words),
                 add_sources=add_sources, notes=notes, angle=angle, research=research,
                 max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
-                internal_links=links,
+                internal_links=links, other_topics=neighbours,
                 company=Company(about=about, strengths=strengths, author=author, cases=cases,
                                 style_sample=style_sample),
                 meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
@@ -227,7 +239,7 @@ def _new_article(search: Search, sid: int) -> None:
         )  # fmt: skip
         st.session_state[key] = {
             "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links,
-            "system": system, "user": build_user_message(brief, int(per_source)),
+            "system": system, "user": build_user_message(brief, int(per_source)), "neighbours": neighbours,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
             "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
             "max_searches": int(max_searches), "cases": bool(cases.strip()),
@@ -262,10 +274,15 @@ def _new_article(search: Search, sid: int) -> None:
         st.markdown(brief_md)
         st.download_button("Download brief (.md)", brief_md, file_name="brief.md",
                            mime="text/markdown", on_click="ignore")  # fmt: skip
-    if links:
-        with st.expander(f"🔗 Internal links Claude may add ({len(links)} of our pages)"):
+    if st.session_state.get(f"sitemap-{sid}"):
+        st.caption("🗺 " + st.session_state[f"sitemap-{sid}"])
+    if links or p.get("neighbours"):
+        with st.expander(f"🔗 Internal links ({len(links)} of our pages) and neighbouring topics"):
             for title, url in links:
-                st.markdown(f"- [{title}]({url})")
+                st.markdown(f"- {title} — {url}")
+            if p.get("neighbours"):
+                st.markdown("**Planned separate articles** (covered briefly, not in depth):  \n"
+                            + "  \n".join(p["neighbours"]))  # fmt: skip
 
     st.subheader("3. Write")
     mode = st.radio(
