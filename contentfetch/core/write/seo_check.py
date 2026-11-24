@@ -88,6 +88,10 @@ def check_draft(
         brand = name.group(1).lower() if name else ""
         add(Check("How we help section", bool(brand) and brand in low, brand or "—", 1,
                   "Додай розділ H2 про те, як наша компанія допоможе в цій ситуації."))  # fmt: skip
+        mentions = low.count(brand) if brand else 0
+        add(Check("Company mentioned 2+ times", mentions >= 2, f"{mentions}×", 1,
+                  "Згадай компанію ще раз: одне речення в першій половині статті (що ми "
+                  "допомагаємо саме в таких ситуаціях) і заклик наприкінці."))  # fmt: skip
     add(Check("Meta title ≤ 60 chars with the keyword",
               0 < len(meta_title) <= 60 and _has_key(meta_title, keyword, 0.6),
               f"{len(meta_title)} chars" if meta_title else "missing", 2,
@@ -108,6 +112,15 @@ def check_draft(
                   "Природно вжий більше LSI-фраз: "
                   + ", ".join(p for p in lsi if p not in used_lsi)[:600]))  # fmt: skip
     links = _LINK.findall(md)
+    if site_url and company:
+        from contentfetch.core.sites import page_kind
+
+        host0 = re.sub(r"^https?://(www\.)?", "", site_url).strip("/")
+        case_links = [u for _, u in links if host0 in u and page_kind(u) == "case"]
+        add(Check("Our case result shown (link to a case)", bool(case_links),
+                  f"{len(case_links)} case link(s)", 1,
+                  "Наведи 1–2 наші кейси з тієї ж або суміжної теми (ситуація → що зробили → "
+                  "результат) з посиланням на сторінку кейсу."))  # fmt: skip
     if site_url:
         host = re.sub(r"^https?://(www\.)?", "", site_url).strip("/")
         internal = [u for _, u in links if host and host in u]

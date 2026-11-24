@@ -116,7 +116,9 @@ def test_prompt_company_author_cases() -> None:
                  cases="Клієнта визнали непридатним…", style_sample="Ми пишемо просто.")  # fmt: skip
     p = build_system_prompt(PromptOptions(language="uk", keyword="ВЛК", template="", words=900,
                                           add_sources=False, company=co))  # fmt: skip
-    assert "«Моє Право»" in p and "закликом звернутися до нас" in p
+    assert "«Моє Право»" in p and "Заклик наприкінці" in p
+    assert "саме ми" in p and "складніші" in p and "Покажи результат нашої роботи" in p
+    assert "без гарантій результату" in p
     assert "## Як наша компанія допоможе" in p and "Наші сильні сторони:\nЛише військове право" in p
     assert "без гарантій результату" in p and "«№1»" in p
     assert "Автор: Адвокат Іван Петренко" in p and "Клієнта визнали непридатним" in p
