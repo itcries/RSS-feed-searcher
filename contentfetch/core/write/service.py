@@ -10,7 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from contentfetch.config import AppConfig
-from contentfetch.core.sites import related_pages, site_pages
+from contentfetch.core.sites import link_candidates, site_pages
 from contentfetch.core.write.brief import Brief, build_brief
 from contentfetch.core.write.claude import ArticleStream, WriterError, WriteResult, make_client
 from contentfetch.core.write.drafts import article_sources, save_draft
@@ -26,13 +26,13 @@ log = logging.getLogger(__name__)
 
 
 def internal_links(
-    engine: Engine, cfg: AppConfig, text: str, limit: int = 5
+    engine: Engine, cfg: AppConfig, text: str, limit: int = 10
 ) -> list[tuple[str, str]]:
-    """(title, url) of our pages related to ``text``, when our site is indexed."""
+    """(title, url) of our pages to link from an article about ``text`` (from the sitemap index)."""
     if not cfg.site.url:
         return []
     pages = site_pages(engine, own=True)
-    return [(m.title, m.url) for m in related_pages(text, pages, limit)]
+    return [(m.title, m.url) for m in link_candidates(text, pages, limit)]
 
 
 def best_sources(engine: Engine, search_id: int, n: int = 6, min_score: float = 30) -> list[int]:
@@ -60,7 +60,7 @@ def options_for(
     tpl = next((t for t in wr.templates if t.name == template_name), None) or (
         wr.templates[0] if wr.templates else None
     )
-    outline = " ".join(i.heading for i in brief.outline[:10])
+    outline = " ".join(i.heading for i in brief.outline[:10]) + " " + " ".join(brief.lsi_phrases)
     return PromptOptions(
         language=language,
         keyword=keyword,

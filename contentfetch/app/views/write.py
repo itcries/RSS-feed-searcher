@@ -205,7 +205,12 @@ def _new_article(search: Search, sid: int) -> None:
     if created:
         brief = build_brief(keyword or search.primary_keyword, sources)
         links = internal_links(
-            engine(), cfg, f"{keyword} " + " ".join(i.heading for i in brief.outline[:10])
+            engine(),
+            cfg,
+            f"{keyword} {' '.join(seo_txt.splitlines())} "
+            + " ".join(i.heading for i in brief.outline[:10])
+            + " "
+            + " ".join(brief.lsi_phrases),
         )
         seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
         template = next((t.instructions for t in templates if t.name == tpl_name), "")

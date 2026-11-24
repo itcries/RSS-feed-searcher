@@ -172,7 +172,8 @@ def test_internal_links_and_translation_prompts() -> None:
     p = build_system_prompt(PromptOptions(language="uk", keyword="влк", template="", words=900,
                                           add_sources=False,
                                           internal_links=[("Оскарження ВЛК", "https://ex.ua/a")]))  # fmt: skip
-    assert "## Внутрішні посилання" in p and "https://ex.ua/a" in p
+    assert "## Внутрішня перелінковка" in p and "https://ex.ua/a" in p
+    assert "сторінку нашої послуги" in p and "не «тут»" in p
     t = build_translation_prompt("ru", "обжалование ВВК")
     assert (
         "Адаптуй статтю російською" in t and "«обжалование ВВК»" in t and "«Коротко о главном»" in t
@@ -392,3 +393,37 @@ def test_ai_search_prompt_and_checks() -> None:
         not by2["AI: self-contained paragraphs"].ok
         and not by2["AI: sections start with a direct answer"].ok
     )
+
+
+def test_link_candidates_pick_service_via_case_category() -> None:
+    pages = [
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy", title="Послуги",
+                 description="Військове, сімейне, кримінальне право, кредити"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy/viyskoviy",
+                 title="Військовий адвокат", description="Допомога військовослужбовцям"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy/kredyty",
+                 title="Адвокат по кредитах", description="Оскарження боргів, кредити"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/cases/viiskovi",
+                 title="Успішні військові справи"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/cases/viiskovi/shtraf",
+                 title="Скасування штрафу ТЦК — 34 000 грн"),
+    ]  # fmt: skip
+    links = sites.link_candidates("штраф тцк за неявку за повісткою", pages)
+    # The service page never mentions ТЦК; the case's category page connects it to the military one.
+    assert links[0].url == "https://ex.ua/posluhy/viyskoviy"
+    assert "https://ex.ua/cases/viiskovi/shtraf" in [m.url for m in links]
+    # «оскарження» alone must not pick the credits page.
+    first = sites.link_candidates("оскарження рішення влк", pages)[0]
+    assert first.url != "https://ex.ua/posluhy/kredyty"
+    assert sites.link_candidates("розлучення", pages)[0].url == "https://ex.ua/posluhy"
+
+
+def test_exact_match_and_key_rules() -> None:
+    from contentfetch.core.write.seo_check import exact_count
+
+    md = "# Оскарження рішення ВЛК\n\nОскарження рішення ВЛК: як. Оскаржити рішення ВЛК можна."
+    assert exact_count(md, "оскарження рішення влк") == 2
+    p = build_system_prompt(PromptOptions(language="uk", keyword="ключ", template="", words=900,
+                                          add_sources=False, seo_keys=["інший ключ"]))  # fmt: skip
+    assert "Пряме входження" in p and "Розбавлені входження" in p and "150–250" in p
+    assert "щонайменше одне пряме входження" in p

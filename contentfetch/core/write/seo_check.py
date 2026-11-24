@@ -67,10 +67,15 @@ def check_draft(
               "Вжий головний ключ (або близьку форму) в одному-двох підзаголовках H2."))  # fmt: skip
     n = _count_key(body, keyword)
     per = words / n if n else 0
-    dens_ok = n > 0 and 120 <= per <= 450
-    add(Check("Keyword density", dens_ok,
-              f"{n} times in {words} words (≈ once per {per:.0f} words; aim 200–300)" if n else "not used in the text",
-              2, "Вирівняй частоту головного ключа: приблизно раз на 200–300 слів, без переспаму."))  # fmt: skip
+    dens_ok = n > 0 and 100 <= per <= 350
+    add(Check("Keyword density (exact + diluted)", dens_ok,
+              f"{n} times in {words} words (≈ once per {per:.0f} words; aim 150–250)" if n else "not used in the text",
+              2, "Вирівняй частоту головного ключа (прямі + розбавлені входження): приблизно раз "
+              "на 150–250 слів, не частіше разу на абзац."))  # fmt: skip
+    exact = exact_count(md, keyword)
+    add(Check("Exact-match main keyword (2–5)", 2 <= exact <= 5, f"{exact} exact", 2,
+              f"Додай пряме входження головного ключа «{keyword}» (точно як написано): у H1 або "
+              "перших 100 словах і ще 1–2 рази в тексті; решта — розбавлені форми."))  # fmt: skip
     add(Check("Headings structure", len(h2) >= 3, f"{len(h2)} H2", 1,
               "Розбий статтю на щонайменше 3 розділи H2 з конкретними підзаголовками."))  # fmt: skip
     low = md.lower()
@@ -92,7 +97,7 @@ def check_draft(
               "Напиши Meta description на 120–155 символів: користь для читача і заклик."))  # fmt: skip
     if seo_keys:
         used = [k for k in seo_keys if _has_key(md, k, 0.8)]
-        add(Check("Extra SEO keys used", len(used) >= 0.7 * len(seo_keys),
+        add(Check("Extra SEO keys used (exact or diluted)", len(used) >= 0.7 * len(seo_keys),
                   f"{len(used)} of {len(seo_keys)}", 1,
                   "Природно вплети додаткові ключі, яких бракує: "
                   + "; ".join(k for k in seo_keys if k not in used)))  # fmt: skip
@@ -223,3 +228,17 @@ def ai_search_checks(md: str, keyword: str) -> list[Check]:
         "Додай «станом на [дата]» там, де правила, строки чи суми можуть змінитися.",
     ))  # fmt: skip
     return checks
+
+
+def _norm(text: str) -> str:
+    return " ".join(
+        re.sub(r"[^\w\s-]", " ", text.lower().replace("’", "'").replace("ʼ", "'")).split()
+    )
+
+
+def exact_count(md: str, keyword: str) -> int:
+    """Exact (direct) occurrences of the phrase, ignoring case and punctuation."""
+    k = _norm(keyword)
+    if not k:
+        return 0
+    return len(re.findall(r"(?<!\w)" + re.escape(k) + r"(?!\w)", _norm(md)))
