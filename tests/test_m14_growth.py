@@ -469,5 +469,42 @@ def test_other_topics_and_cluster_prompt(engine) -> None:
     ))  # fmt: skip
     assert "## Межі статті (кластер)" in p and "Не дублюй їх" in p
     assert (
-        "відстрочка по догляду за батьками" in p and "Сторінки:\n- [стаття] Як подати рапорт" in p
+        "відстрочка по догляду за батьками" in p and "використай найдоречніші):\n- [стаття] Як подати рапорт" in p
     )
+
+
+def test_semantic_links_by_practice_and_synonyms() -> None:
+    pages = [
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy", title="Послуги"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy/viyskoviy",
+                 title="Військовий адвокат"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/posluhy/dtp", title="Адвокат по ДТП"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/cases/viiskovi",
+                 title="Успішні військові справи"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/cases/viiskovi/vlk",
+                 title="Оскарження рішення ВЛК"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/blog/raport",
+                 title="Як подати та підготувати рапорт"),
+        SitePage(site="ex.ua", own=True, url="https://ex.ua/blog/alimenty",
+                 title="Аліменти на дитину"),
+    ]  # fmt: skip
+    # «74а» says nothing about ВЛК or the military in words: synonyms + practice area do.
+    urls = [m.url for m in sites.link_candidates("оскарження за статтею 74а", pages,
+                                                 semantic=False)]  # fmt: skip
+    assert urls[0] == "https://ex.ua/posluhy/viyskoviy"
+    assert "https://ex.ua/cases/viiskovi/vlk" in urls
+    assert "https://ex.ua/cases/viiskovi" in urls  # the practice's cases hub
+    # «позбавлення прав за алкоголь» is ДТП, not the military service.
+    dtp = sites.link_candidates("позбавлення прав за алкоголь", pages, semantic=False)
+    assert dtp[0].url == "https://ex.ua/posluhy/dtp"
+    # The рапорт article is offered to the writer for an article about звільнення.
+    more = sites.practice_pages("звільнення з військової служби", pages)
+    assert "https://ex.ua/blog/raport" in [m.url for m in more]
+    assert "https://ex.ua/blog/alimenty" not in [m.url for m in more]
+    p = build_system_prompt(PromptOptions(
+        language="uk", keyword="звільнення", template="", words=900, add_sources=False,
+        internal_links=[("[послуга] Військовий адвокат", "https://ex.ua/posluhy/viyskoviy")],
+        more_links=[("[стаття] Як подати рапорт", "https://ex.ua/blog/raport")],
+        site_url="https://ex.ua"))  # fmt: skip
+    assert "за змістом, а не за збігом слів" in p and "https://ex.ua/sitemap.xml" in p
+    assert "Інші сторінки цієї ж практики" in p and "https://ex.ua/blog/raport" in p

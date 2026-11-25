@@ -360,33 +360,163 @@ def _field_score(words: set[str], *fields: str, actions: bool = True) -> tuple[f
     return best, best_common
 
 
-def link_candidates(text: str, pages: list[SitePage], limit: int = 10) -> list[Match]:
+# Legal synonyms: what people type → the word our pages use for the same thing.
+_ALIASES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b74\s*-?\s*[аa]\b|розклад\w*\s+хвороб|придатн|непридатн|медичн\w*\s+огляд|"
+                r"військово-лікарськ|медкомісі", re.I), "влк"),
+    (re.compile(r"повістк|мобілізац|військов\w*\s+облік|рекрутинг|резерв\+?", re.I), "тцк"),
+    (re.compile(r"самовільн\w*\s+залиш", re.I), "сзч"),
+    (re.compile(r"\bст\.?\s*130\b|сп.янін|алкогол|драгер|нетверез", re.I), "дтп"),
+    (re.compile(r"\bмфо\b|мікрокредит|позик|колектор", re.I), "кредит"),
+]  # fmt: skip
+# Practice areas: words a topic is recognised by → the words our page titles use for that area
+# («оскарження ВЛК» never says «військовий», but it is the military practice).
+_AREAS: list[tuple[str, re.Pattern[str], str]] = [
+    ("military", re.compile(
+        r"влк|тцк|сзч|мобіліз|відстроч|рапорт|військов|повістк|бронюван|\bубд\b|призов|"
+        r"оберіг|демобіліз|поранен|контуз|командир|\bв/ч\b|звільнен\w*\s+(зі|з)\s+служби|"
+        r"\bст\.?\s*40[2-9]\b|\b40[2-9]\s*кк", re.I), "військовий військові"),
+    ("traffic", re.compile(
+        r"дтп|\b13[0]\s*купап|\bст\.?\s*1(24|30)\b|водій|водійськ|позбавлен\w*\s+прав|"
+        r"керуванн|патрульн|автоцивілк|страхов\w*\s+виплат", re.I), "дтп"),
+    ("credit", re.compile(
+        r"кредит|борг|банк|заборгован|виконавч\w*\s+(напис|провадж)|іпотек|поручител", re.I),
+     "кредит кредитах"),
+    ("family", re.compile(
+        r"аліменти|аліментів|розлуч|шлюб|подружж|опік|батьківськ|спадщ|сімейн|"
+        r"місце\s+проживання\s+дитини|графік\w*\s+побачень", re.I), "сімейний сімейних"),
+    ("criminal", re.compile(
+        r"кримінал|\bкк\b|підозр|обшук|затриман|крадіж|вирок|слідч|запобіжн|шахрайств|"
+        r"\bст\.?\s*1[0-9]{2}\s*кк", re.I), "кримінальні кримінальний"),
+]  # fmt: skip
+
+
+def expand_topic(text: str) -> str:
+    """``text`` plus the words our pages use for the same thing (synonyms, abbreviations)."""
+    extra = [word for rx, word in _ALIASES if rx.search(text)]
+    return f"{text} {' '.join(extra)}" if extra else text
+
+
+def practice_area(text: str) -> tuple[str, str] | None:
+    """(area, title words) of the practice the topic belongs to — the one with most signals."""
+    hits = [(len(rx.findall(text)), i) for i, (_, rx, _) in enumerate(_AREAS)]
+    n, i = max(hits, key=lambda h: (h[0], -h[1]))
+    return (_AREAS[i][0], _AREAS[i][2]) if n else None
+
+
+_page_vectors: dict[str, Any] = {}
+
+
+def _semantic(text: str, pages: list[SitePage]) -> list[tuple[float, SitePage]]:
+    """Meaning similarity (local multilingual embeddings) of ``text`` to each page's title, H1
+    and description; empty when the model isn't available."""
+    if not pages:
+        return []
+    from contentfetch.core.keywords import _embed
+
+    todo = [p for p in pages if p.url not in _page_vectors]
+    if todo:
+        vecs = _embed([f"{p.h1 or p.title}. {p.description}" for p in todo])
+        if vecs is None:
+            return []
+        for p, v in zip(todo, vecs, strict=True):
+            _page_vectors[p.url] = v
+    q = _embed([text[:1000]])
+    if q is None:
+        return []
+    return sorted(((float(q[0] @ _page_vectors[p.url]), p) for p in pages),
+                  key=lambda x: -x[0])  # fmt: skip
+
+
+def _same_practice(p: SitePage, area: tuple[str, str] | None,
+                   by_url: dict[str, SitePage]) -> bool:  # fmt: skip
+    """Page belongs to the practice: its title, its category page, or its own topic says so
+    («Як подати рапорт» has no «військовий» in it, but рапорт is the military practice)."""
+    if not area:
+        return False
+    words = _topic_stems(area[1])
+    par = by_url.get(p.url.rstrip("/").rsplit("/", 1)[0])
+    if words & _topic_stems(f"{p.title} {p.h1}"):
+        return True
+    if par is not None and words & _topic_stems(f"{par.title} {par.h1}"):
+        return True
+    own = practice_area(f"{p.title} {p.h1} {p.description}")
+    return own is not None and own[0] == area[0]
+
+
+def practice_pages(text: str, pages: list[SitePage], exclude: set[str] | None = None,
+                   limit: int = 25) -> list[Match]:  # fmt: skip
+    """Every other article and case of the topic's practice (from the sitemap), articles first.
+
+    Given to the writer to choose from by meaning — a step of the same procedure, a document,
+    a consequence — which neither words nor small embeddings connect reliably.
+    """
+    text = expand_topic(text)
+    area = practice_area(text)
+    if not area:
+        return []
+    exclude = {u.rstrip("/") for u in exclude or set()}
+    by_url = {p.url.rstrip("/"): p for p in pages}
+    parents = {u.rsplit("/", 1)[0] for u in by_url}
+    words = _topic_stems(text)
+    found = [
+        p for p in pages
+        if page_kind(p.url) != "service" and p.url.rstrip("/") not in exclude
+        and p.url.rstrip("/") not in parents  # category pages are hubs, not topics
+        and _same_practice(p, area, by_url)
+    ]  # fmt: skip
+    found.sort(key=lambda p: (page_kind(p.url) != "page",
+                              -_field_score(words, p.title, p.h1)[0]))  # fmt: skip
+    return [Match(p.url, p.h1 or p.title, 0.0) for p in found[:limit]]
+
+
+def link_candidates(text: str, pages: list[SitePage], limit: int = 10,
+                    semantic: bool = True) -> list[Match]:  # fmt: skip
     """Our pages worth linking from an article about ``text`` (keyword + outline + terms).
 
-    1. Related case pages and other pages: ≥ 2 shared topic words in the title or H1.
-    2. The matching service page: scored on title, H1 and description against the topic
-       widened with the titles of the related pages found in step 1 (so an article about a
-       narrow topic still finds the broader service), else the general services page.
+    Related by meaning, not only by shared words:
+    1. Synonyms are added first (74а / медичний огляд → ВЛК, повістка → ТЦК, МФО → кредит …).
+    2. The practice area is recognised (ВЛК, ТЦК, відстрочка → military; 130 КУпАП → ДТП …):
+       its service page and its case category page are linked even when no title word matches.
+    3. Case pages and other pages sharing ≥ 2 topic words, then pages of the same practice that
+       are close in meaning (local embeddings), so a related procedure («рапорт» for
+       «звільнення») is found too.
+    4. Otherwise the service is picked by words / the related pages' categories, else the
+       general services page.
     """
+    text = expand_topic(text)
     words = _topic_stems(text)
+    area = practice_area(text)
+    area_words = _topic_stems(area[1]) if area else set()
     others = [p for p in pages if page_kind(p.url) != "service"]
     services = [p for p in pages if page_kind(p.url) == "service"]
+    by_url = {p.url.rstrip("/"): p for p in pages}
+
+    def parent(p: SitePage) -> SitePage | None:
+        return by_url.get(p.url.rstrip("/").rsplit("/", 1)[0])
+
+    def in_area(p: SitePage) -> bool:
+        return bool(area_words & _topic_stems(f"{p.title} {p.h1}"))
+
+    def same_practice(p: SitePage) -> bool:
+        return _same_practice(p, area, by_url)
+
     related: list[tuple[float, SitePage]] = []
     for p in others:
         sc, common = _field_score(words, p.title, p.h1)
-        if common >= 2 and sc >= 0.3:
+        # One shared topic word is enough inside the same practice («відстрочка»).
+        if (common >= 2 and sc >= 0.3) or (common >= 1 and same_practice(p)):
             related.append((sc, p))
     related.sort(key=lambda x: -x[0])
     # Widen with the related pages' titles and their parent (category) pages' titles:
     # "Скасування штрафу ТЦК" sits under "Успішні військові справи" → military service.
-    by_url = {p.url.rstrip("/"): p for p in pages}
     extra: list[str] = []
     for _, p in related[:3]:
         extra.append(f"{p.title} {p.h1}")
-        parent = by_url.get(p.url.rstrip("/").rsplit("/", 1)[0])
-        if parent is not None:
-            extra.append(f"{parent.title} {parent.h1}")
-    widened = words | set().union(*(_topic_stems(t) for t in extra))
+        par = parent(p)
+        if par is not None:
+            extra.append(f"{par.title} {par.h1}")
+    widened = words | area_words | set().union(*(_topic_stems(t) for t in extra))
     out: list[Match] = []
     seen: set[str] = set()
 
@@ -395,7 +525,10 @@ def link_candidates(text: str, pages: list[SitePage], limit: int = 10) -> list[M
             seen.add(p.url)
             out.append(Match(p.url, p.h1 or p.title, round(sc, 2)))
 
-    specific = [s for s in services if urlsplit(s.url).path.strip("/").count("/") >= 1]
+    def depth(p: SitePage) -> int:
+        return urlsplit(p.url).path.strip("/").count("/")
+
+    specific = [s for s in services if depth(s) >= 1]
     general = min(services, key=lambda s: urlsplit(s.url).path.count("/")) if services else None
 
     def best(cands: list[SitePage], topic: set[str]) -> SitePage | None:
@@ -406,10 +539,13 @@ def link_candidates(text: str, pages: list[SitePage], limit: int = 10) -> list[M
         )  # fmt: skip
         return ranked[0][1] if ranked and ranked[0][0][1] >= 1 else None
 
-    # The topic's own words first (a specific service, then the general services page whose
-    # description lists every practice area), then the widened topic, then the general page.
+    # The practice's own service page first; then the topic's own words (a specific service,
+    # then the general services page whose description lists every practice area), then the
+    # widened topic, then the general page.
+    area_services = [s for s in specific if in_area(s)]
     service = (
-        best(specific, words)
+        (best(area_services, words | area_words) or area_services[0] if area_services else None)
+        or best(specific, words)
         or (best([general], words) if general else None)
         or best(specific, widened)
         or general
@@ -419,9 +555,28 @@ def link_candidates(text: str, pages: list[SitePage], limit: int = 10) -> list[M
     cases = [(sc, p) for sc, p in related if page_kind(p.url) == "case"][:3]
     for sc, p in cases:
         add(p, sc)
+    # Same-practice pages close in meaning, for the related procedures and next steps the
+    # words alone don't connect: up to 2 articles, and cases only while fewer than 2 were found.
+    area_pages = [p for p in others if p.url not in seen and same_practice(p)]
+    if semantic and area_pages:
+        close = [(sc, p) for sc, p in _semantic(text, area_pages) if sc >= 0.6]
+        for sc, p in [x for x in close if page_kind(x[1].url) == "page"][:2]:
+            add(p, sc)
+        for sc, p in [x for x in close if page_kind(x[1].url) == "case"][: max(0, 2 - len(cases))]:
+            add(p, sc)
     for sc, p in related:
         if page_kind(p.url) == "page":
             add(p, sc)
+    # The practice's case category page («Успішні військові справи») as a hub of results.
+    if area:
+        parents = {u.rsplit("/", 1)[0] for u in by_url}
+        hubs = [
+            p
+            for p in others
+            if page_kind(p.url) == "case" and in_area(p) and p.url.rstrip("/") in parents
+        ]
+        if hubs:
+            add(min(hubs, key=depth), 0.3)
     return out
 
 

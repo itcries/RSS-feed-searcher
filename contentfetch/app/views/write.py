@@ -37,7 +37,7 @@ from contentfetch.core.write.prompts import (
     build_system_prompt,
     build_user_message,
 )
-from contentfetch.core.write.service import internal_links, other_topics
+from contentfetch.core.write.service import internal_links, more_links, other_topics
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
 
 st.title("✍️ Write Article")
@@ -223,6 +223,7 @@ def _new_article(search: Search, sid: int) -> None:
             + " ".join(brief.lsi_phrases)
         )
         links = internal_links(engine(), cfg, topic_text)
+        extra_links = more_links(engine(), cfg, topic_text, links)
         neighbours = other_topics(engine(), keyword, topic_text)
         seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
         template = next((t.instructions for t in templates if t.name == tpl_name), "")
@@ -231,14 +232,15 @@ def _new_article(search: Search, sid: int) -> None:
                 language=language, keyword=keyword, template=template, words=int(words),
                 add_sources=add_sources, notes=notes, angle=angle, research=research,
                 max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
-                internal_links=links, other_topics=neighbours,
+                internal_links=links, other_topics=neighbours, more_links=extra_links,
+                site_url=cfg.site.url,
                 company=Company(about=about, strengths=strengths, author=author, cases=cases,
                                 style_sample=style_sample),
                 meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
             )
         )  # fmt: skip
         st.session_state[key] = {
-            "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links,
+            "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links, "extra_links": extra_links,
             "system": system, "user": build_user_message(brief, int(per_source)), "neighbours": neighbours,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
             "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
@@ -278,8 +280,14 @@ def _new_article(search: Search, sid: int) -> None:
         st.caption("🗺 " + st.session_state[f"sitemap-{sid}"])
     if links or p.get("neighbours"):
         with st.expander(f"🔗 Internal links ({len(links)} of our pages) and neighbouring topics"):
+            st.markdown("**Picked for this topic**")
             for title, url in links:
                 st.markdown(f"- {title} — {url}")
+            if p.get("extra_links"):
+                st.markdown(f"**Other pages of the same practice** ({len(p['extra_links'])}) — "
+                            "Claude picks the ones related by meaning:")  # fmt: skip
+                for title, url in p["extra_links"]:
+                    st.markdown(f"- {title} — {url}")
             if p.get("neighbours"):
                 st.markdown("**Planned separate articles** (covered briefly, not in depth):  \n"
                             + "  \n".join(p["neighbours"]))  # fmt: skip

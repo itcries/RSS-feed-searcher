@@ -86,6 +86,8 @@ class PromptOptions:
     lsi: list[str] = field(default_factory=list)  # related phrases several sources use
     internal_links: list[tuple[str, str]] = field(default_factory=list)  # (title, url) of ours
     other_topics: list[str] = field(default_factory=list)  # our planned articles (no URL yet)
+    more_links: list[tuple[str, str]] = field(default_factory=list)  # same practice, to pick from
+    site_url: str = ""  # our site (its sitemap.xml is named in the prompt)
     company: Company = field(default_factory=Company)
     meta: bool = True  # ask for Meta title / Meta description
     faq: bool = True  # FAQ block
@@ -217,10 +219,24 @@ def build_system_prompt(o: PromptOptions) -> str:
             )
         )
     if o.internal_links:
+        sitemap = o.site_url.rstrip("/") + "/sitemap.xml" if o.site_url else ""
         add(
             "\n## Внутрішня перелінковка\n"
-            "Сторінки нашого сайту з його sitemap, повʼязані з темою; у квадратних дужках — тип "
-            "сторінки. Додай 3–5 внутрішніх посилань як Markdown-посилання в тексті:\n"
+            "Сторінки нижче взято з sitemap нашого сайту щойно, перед створенням цього завдання; "
+            "у квадратних дужках — тип сторінки."
+            + (
+                f" Повний sitemap: {sitemap} — якщо маєш доступ до інтернету, переглянь його "
+                "перед написанням і додай знайдені там повʼязані сторінки до списку нижче."
+                if sitemap
+                else ""
+            )
+            + "\n\nПовʼязаність визначай за змістом, а не за збігом слів. Сторінка повʼязана, "
+            "якщо читачеві цієї статті вона реально знадобиться: ширша послуга нашої практики, "
+            "до якої належить тема (навіть якщо в її назві немає слів запиту); кейс із тією "
+            "самою або схожою проблемою; стаття про попередній чи наступний крок тієї самої "
+            "процедури, потрібний документ, підставу, наслідок або спосіб оскарження. "
+            "Сторінку, не повʼязану з темою за змістом, не використовуй, навіть якщо вона є у "
+            "списку.\n\nДодай 3–6 внутрішніх посилань як Markdown-посилання в тексті:\n"
             + _bullets(
                 [
                     "обовʼязково одне посилання на [послугу], що відповідає темі (у розділі «як ми "
@@ -237,8 +253,15 @@ def build_system_prompt(o: PromptOptions) -> str:
                     "використовуй лише адреси з цього списку, точно як написано.",
                 ]
             )
-            + "\n\nСторінки:\n"
+            + "\n\nСторінки (підібрані до теми — використай найдоречніші):\n"
             + "\n".join(f"- {title}: {url}" for title, url in o.internal_links)
+            + (
+                "\n\nІнші сторінки цієї ж практики на сайті (вибери з них 1–3, повʼязані з "
+                "темою за змістом, як описано вище; решту пропусти):\n"
+                + "\n".join(f"- {title}: {url}" for title, url in o.more_links)
+                if o.more_links
+                else ""
+            )
         )
 
     eeat = [
