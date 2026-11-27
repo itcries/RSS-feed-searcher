@@ -1,0 +1,12 @@
+.venv
+.git
+.github
+.env
+.claude
+.mypy_cache
+.pytest_cache
+.ruff_cache
+**/__pycache__
+searxng/settings.yml
+*.db
+.DS_Store

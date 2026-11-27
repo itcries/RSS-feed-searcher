@@ -1,0 +1,38 @@
+# Server: docker compose -f docker-compose.prod.yml up -d --build
+# Settings come from deploy/server.env (created by deploy/server-setup.sh).
+services:
+  app:
+    build: .
+    image: contentfetch:latest
+    command: ["app"]
+    volumes: [data:/data]
+    depends_on: [searxng]
+    restart: unless-stopped
+
+  worker:
+    image: contentfetch:latest
+    command: ["worker"]
+    volumes: [data:/data]
+    depends_on: [searxng]
+    restart: unless-stopped
+
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    volumes: [./searxng:/etc/searxng:rw]
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080/
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    env_file: deploy/server.env
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  data:
+  caddy_data:

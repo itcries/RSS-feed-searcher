@@ -1,0 +1,68 @@
+# Every push to main: run the checks, then update the server (when its secrets are set).
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra pdf
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  image:
+    # The server image builds and the app answers (before anything reaches the server).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t contentfetch:latest .
+      - name: Smoke test
+        run: |
+          docker run -d --name cf -p 8501:8501 contentfetch:latest
+          for i in $(seq 1 60); do
+            curl -fs http://localhost:8501/_stcore/health && exit 0
+            sleep 2
+          done
+          docker logs cf
+          exit 1
+      - name: Worker starts
+        run: |
+          docker run -d --name cfw contentfetch:latest worker
+          sleep 15
+          docker logs cfw
+          test "$(docker inspect -f '{{.State.Running}}' cfw)" = true
+
+  deploy:
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    env:
+      HAS_SERVER: ${{ secrets.DEPLOY_HOST != '' }}
+    steps:
+      - name: Server not configured yet
+        if: env.HAS_SERVER != 'true'
+        run: echo "Add DEPLOY_HOST, DEPLOY_USER and DEPLOY_SSH_KEY secrets to deploy."
+      - name: Update the server
+        if: env.HAS_SERVER == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          command_timeout: 30m
+          script: |
+            set -e
+            cd /opt/contentfetch
+            git fetch --quiet origin main
+            git reset --hard origin/main
+            docker compose -f docker-compose.prod.yml up -d --build
+            docker image prune -f

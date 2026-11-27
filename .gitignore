@@ -10,3 +10,4 @@ searxng/uwsgi.ini
 *.db
 .DS_Store
 .claude/
+deploy/server.env

@@ -1,0 +1,8 @@
+# HTTPS (automatic Let's Encrypt certificate when SITE_ADDRESS is a domain) + password.
+{$SITE_ADDRESS} {
+	basic_auth {
+		{$APP_USER} {$APP_PASSWORD_HASH}
+	}
+	reverse_proxy app:8501
+	encode gzip
+}

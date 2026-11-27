@@ -13,7 +13,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
-ENV_PATH = PROJECT_ROOT / ".env"
+# On a server both live on the data volume (see Dockerfile): CONTENTFETCH_CONFIG / CONTENTFETCH_ENV.
+ENV_PATH = Path(os.environ.get("CONTENTFETCH_ENV", PROJECT_ROOT / ".env"))
 
 DateFilter = Literal["any", "year", "month", "week"]
 OutputFormat = Literal["md", "json", "html", "txt", "docx", "merged_md", "merged_docx"]
@@ -315,7 +316,11 @@ def load_config(path: Path | None = None) -> AppConfig:
     data: dict[str, Any] = {}
     if p.exists():
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    return AppConfig.model_validate(data)
+    cfg = AppConfig.model_validate(data)
+    # Docker: SearXNG is another container, not localhost.
+    if url := os.environ.get("CONTENTFETCH_SEARXNG_URL"):
+        cfg.search.searxng_url = url
+    return cfg
 
 
 def save_config(cfg: AppConfig, path: Path | None = None) -> None:
