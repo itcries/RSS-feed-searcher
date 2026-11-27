@@ -1,87 +1,359 @@
-# ContentFetch configuration. Secrets (API keys) go in .env, never here.
-# Edit this file directly or via the Settings page in the app.
+# ContentFetch configuration (saved from the Settings page).
+# Every option is explained in README.md -> Configuration. Secrets go in .env.
 
 search:
-  provider: searxng            # searxng | brave | tavily | serpapi
+  provider: searxng
   searxng_url: http://localhost:8888
   results_per_query: 20
-  max_pages_per_query: 3       # result pages to request per query
-  max_queries: 8               # max generated query variants per search language
-  candidate_multiplier: 4      # fetch up to N x "articles to save" candidates
-  non_article_domains: [youtube.com, youtu.be, tiktok.com, instagram.com, facebook.com, x.com, twitter.com, pinterest.com, vimeo.com, t.me]
-  # Ukrainian sites outside .ua (for "Ukrainian sites only" and the .ua bonus). Add your own.
-  ukrainian_domains: [uk.wikipedia.org, liga.net, censor.net, obozrevatel.com, unian.net, suspilne.media, kyivindependent.com, zn.ua, lb.ua, nv.ua, pravda.com.ua, epravda.com.ua, dou.ua, ain.ua, itc.ua, dev.ua, babel.ua, hromadske.ua, texty.org.ua, rbc.ua, tsn.ua, 24tv.ua]
-  blocked_tlds: [ru, su]       # never fetch these top-level domains
-  language_sections:           # URL path segments marking a site's language section (site.ua/ru/...)
-    ru: [ru, rus]
-    uk: [ua, uk, ukr]
-    en: [en, eng]
-
+  max_pages_per_query: 3
+  max_queries: 8
+  candidate_multiplier: 4
+  non_article_domains:
+  - instagram.com
+  - facebook.com
+  - x.com
+  - twitter.com
+  - pinterest.com
+  - vimeo.com
+  - t.me
+  ukrainian_domains:
+  - uk.wikipedia.org
+  - liga.net
+  - censor.net
+  - obozrevatel.com
+  - unian.net
+  - suspilne.media
+  - kyivindependent.com
+  - zn.ua
+  - lb.ua
+  - nv.ua
+  - pravda.com.ua
+  - epravda.com.ua
+  - dou.ua
+  - ain.ua
+  - itc.ua
+  - dev.ua
+  - babel.ua
+  - hromadske.ua
+  - texty.org.ua
+  - rbc.ua
+  - tsn.ua
+  - 24tv.ua
+  blocked_tlds:
+  - ru
+  - su
+  language_sections:
+    ru:
+    - ru
+    - rus
+    uk:
+    - ua
+    - uk
+    - ukr
+    en:
+    - en
+    - eng
 defaults:
-  language: uk                 # primary language: its version is kept when a site has uk + ru copies
-  languages: [uk, ru]          # article languages accepted by default
-  region: UA                   # country code; empty = any
-  ukrainian_sites_only: true   # only .ua domains + search.ukrainian_domains
+  language: uk
+  languages:
+  - uk
+  - ru
+  region: UA
+  ukrainian_sites_only: true
   max_articles: 20
-  date_filter: any             # any | year | month | week
+  date_filter: year
   min_words: 300
-  formats: [md, json]
+  formats:
+  - md
+  - json
   output_dir: ~/ContentFetch/output
   auto_save: false
-
-languages:                     # languages offered in the UI
+languages:
   uk: Українська
   ru: Русский
   en: English
-
 fetch:
   concurrency: 8
   per_domain_delay_seconds: 1.5
-  timeout_seconds: 20
+  timeout_seconds: 20.0
   retries: 2
   backoff_seconds: 2.0
-  max_page_bytes: 5000000
+  max_page_bytes: 10000000
   cache_days: 7
   respect_robots: true
-  use_playwright: false        # needs: uv sync --extra browser && uv run playwright install chromium
-  enable_pdf: false            # needs: uv sync --extra pdf
-  user_agent: "ContentFetch/0.1 (personal research tool; respects robots.txt)"
-
+  use_playwright: false
+  enable_pdf: false
+  user_agent: ContentFetch/0.1 (personal research tool; respects robots.txt)
 extract:
   skip_listing_pages: true
-  near_duplicate_distance: 10  # SimHash Hamming distance (0-64); lower = stricter
-  keep_translations: false     # true = keep both the uk and ru version of the same article
-
+  near_duplicate_distance: 10
+  keep_translations: true
 rank:
   embedding_model: paraphrase-multilingual-MiniLM-L12-v2
   use_embeddings: true
   weights:
-    bm25: 25
-    semantic: 30
-    title_headings: 15
-    freshness: 10
-    depth: 12
-    metadata: 8
-  trusted_domains: {}          # e.g. {"developer.mozilla.org": 10}
-  blocked_domains: []          # always excluded, e.g. ["pinterest.com"]
-  ukrainian_site_bonus: 5      # score points for .ua / known Ukrainian sites
-
+    bm25: 25.0
+    semantic: 30.0
+    title_headings: 15.0
+    freshness: 10.0
+    depth: 12.0
+    metadata: 8.0
+  trusted_domains: {}
+  blocked_domains: []
+  ukrainian_site_bonus: 5.0
 save:
-  on_conflict: suffix          # suffix | skip  (existing files are never overwritten)
-  transliterate_filenames: false  # keep Cyrillic in file names
+  on_conflict: suffix
+  transliterate_filenames: false
   max_filename_length: 80
   download_images: false
+writer:
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 32000
+  max_sources: 10
+  max_words_per_source: 1500
+  max_overlap_percent: 8.0
+  research: true
+  max_searches: 5
+  templates:
+  - name: SEO-стаття
+    instructions: Повноцінна SEO-стаття для сайту. Вступ (2–3 речення) одразу відповідає
+      на головне питання читача. Далі логічні розділи з підзаголовками H2/H3, де доречно
+      — списки й короткий підсумок. Природно вживай ключову фразу в заголовку, вступі
+      та кількох підзаголовках, без переспаму. Наприкінці — блок «Часті питання» з
+      3–5 питаннями й короткими відповідями.
+  - name: Інструкція (як зробити)
+    instructions: 'Практична покрокова інструкція. Коротко: що знадобиться. Далі нумеровані
+      кроки з поясненням, чому саме так. Окремий розділ із типовими помилками та порадами.
+      Без води, конкретні цифри (час, кількість, температура), якщо вони є в джерелах.'
+  - name: Огляд і порівняння
+    instructions: 'Огляд-порівняння варіантів, про які пишуть джерела. Критерії вибору,
+      плюси й мінуси кожного варіанта, порівняльна таблиця в Markdown, висновок: що
+      кому підійде. Не вигадуй ціни чи характеристики, яких немає в джерелах.'
+  - name: Коротка новина
+    instructions: 'Стислий новинний матеріал на 300–500 слів: що сталося, коли, хто,
+      чому це важливо, що буде далі. Перший абзац містить головне. Нейтральний тон.'
+  company_about: Юридична компанія «Моє Право». Адвокати компанії допомагають у військових
+    справах (ВЛК, ТЦК, мобілізація, відстрочки, звільнення зі служби), сімейних справах,
+    спорах з банками й фінансовими компаніями щодо кредитів, справах про ДТП і за
+    ст. 130 КУпАП, а також у кримінальних справах.
+  strengths: '- Адвокати, які щодня працюють із військовими, сімейними, кредитними,
+    кримінальними справами та справами про ДТП.
 
-query_templates:               # rule-based query variants; {kw} = primary keyword
-  en: ["{kw}", "{kw} guide", "how to {kw}", "what is {kw}", "{kw} explained", "{kw} tips", "{kw} best practices"]
-  uk: ["{kw}", "що таке {kw}", "як {kw}", "{kw} поради", "{kw} інструкція", "{kw} огляд", "{kw} в Україні", "{kw} посібник", "{kw} пояснення"]
-  ru: ["{kw}", "что такое {kw}", "как {kw}", "{kw} советы", "{kw} инструкция", "{kw} обзор", "{kw} в Украине", "{kw} руководство"]
+    - Повний супровід: від аналізу документів і консультації до досудового оскарження
+    та представництва в суді.
 
+    - Індивідуальна стратегія під обставини клієнта, а не шаблонні рішення.
+
+    - Чесна оцінка перспектив справи ще на першій консультації.
+
+    - Знання актуальної судової практики та змін у законодавстві.
+
+    - Прозорі умови співпраці й вартість, погоджені до початку роботи.
+
+    - Конфіденційність і дотримання адвокатської таємниці.
+
+    - Консультації онлайн для клієнтів з усієї України.'
+  author: ''
+  cases: 'Реальні справи «Моє Право» (опубліковані на сайті; без персональних даних
+    клієнтів). Посилайся на сторінку кейсу, коли наводиш його як приклад.
+
+
+    ВІЙСЬКОВІ СПРАВИ
+
+
+    1. Оскарження рішення ВЛК (військовослужбовець). ВЛК визнала військового придатним,
+    не врахувавши медичні документи. Ми проаналізували документи й рішення ВЛК, підготували
+    й подали скаргу до вищої ВЛК і супроводили оскарження. Результат: ініційовано
+    перегляд рішення, відкрито можливість повторного проходження ВЛК з урахуванням
+    усіх медичних показників. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/oskarzhennia-rishennia-vlk
+
+
+    2. Оскарження висновку гарнізонної ВЛК і повторний огляд (1–2 місяці). Гарнізонна
+    ВЛК визнала військового придатним, урахувавши лише частину діагнозів. Адвокат
+    виявив розбіжності між епікризами, обстеженнями та постановою ВЛК і подав мотивовану
+    скаргу до Регіональної ВЛК. Результат: Регіональна ВЛК підтвердила розбіжності
+    й направила військовослужбовця на повторний медичний огляд. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/povtornyi-medychnyi-ohliad-vlk
+
+
+    3. Виключення з військового обліку та зміни в реєстрі «Оберіг» через суд. Попри
+    висновок ВЛК про непридатність і виключення з обліку, ТЦК не вніс зміни до реєстру,
+    а в системі залишались відмітки про порушення правил обліку. Ми подали адміністративний
+    позов і довели протиправну бездіяльність ТЦК. Результат: позов задоволено повністю,
+    суд визнав бездіяльність ТЦК протиправною. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/vykliuchennia-z-obliku-reiestr-oberih
+
+
+    4. Скасування штрафу ТЦК 25 500 грн через суд (1–2 місяці). Клієнт дізнався про
+    штраф за неявку лише після відкриття виконавчого провадження в «Дії»: повістку
+    він не отримував, при розгляді справи не був. Ми подали адміністративний позов,
+    заяву про поновлення строків і заяву про забезпечення позову, щоб зупинити стягнення.
+    Довели відсутність належного повідомлення та порушення ст. 268 КУпАП. Результат:
+    суд погодився з позицією захисту, штраф скасовано. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/skasuvannia-shtrafu-tsk-25500
+
+
+    5. Скасування штрафу ТЦК 34 000 грн за ч. 1 ст. 210-1 КУпАП (близько 1 місяця).
+    ТЦК розглянув справу без участі клієнтки, не довівши належного повідомлення. Адвокат
+    подав адміністративний позов. Результат: суд скасував постанову ТЦК і закрив провадження;
+    клієнтка не сплачує штраф, а судові витрати стягнуто з ТЦК. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/skasuvannia-shtrafu-tsk-34000
+
+
+    6. Звільнення зі служби для догляду за матір''ю: зміни до акту ТЦК. В акті перевірки
+    сімейного стану ТЦК вказав іншого родича як можливого доглядальника, що блокувало
+    звільнення. Ми встановили й задокументували, що ця особа постійно проживає за
+    кордоном і догляду не здійснює. Результат: до акту внесено зміни відповідно до
+    фактичних обставин, що відкрило шлях до звільнення військовослужбовця. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/akt-simeinoho-stanu-zvilnennia-zi-sluzhby
+
+
+    7. Звільнення зі служби через трьох дітей (близько 3 тижнів). Військовослужбовець
+    мав право на звільнення, але потребував правильного пакета документів і супроводу.
+    Ми допомогли зібрати й оформити документи, підготували звернення та супроводили
+    процедуру. Результат: військова частина видала наказ про звільнення в запас за
+    сімейними обставинами. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/zvilnennia-zi-sluzhby-troie-ditei
+
+
+    8. Звільнення після затримання працівниками ТЦК (близько 2 тижнів). Ми проаналізували
+    ситуацію, сформували правову позицію, підготували документи й проконтролювали
+    процедуру звільнення. Результат: клієнта офіційно звільнено. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/zvilnennia-pislia-zatrymannia-tsk
+
+
+    9. Відстрочка через виправлення даних в ЄДЕБО (1–2 місяці). Студенту відмовили
+    у відстрочці через помилку в ЄДЕБО («порушена послідовність здобуття освіти»).
+    Ми подали позов проти МОН та адміністратора бази. Результат: суд визнав відмову
+    протиправною та зобов''язав внести коректні дані в ЄДЕБО; клієнт отримав підставу
+    для відстрочки. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/vidstrochka-pislia-vypravlennia-iedebo
+
+
+    10. Відстрочка без особистої явки до ТЦК (близько 2 тижнів). Клієнт перебував
+    в іншій області, ніж та, де стояв на обліку, і мав статус розшуку. Ми оформили
+    відстрочку «під ключ» без його особистої явки до ТЦК. Результат: відстрочку отримано,
+    вона відобразилась у «Резерв+». https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/kliient-zvernuvsia-za-dopomohoiu-po-otrymanni-vidstrochky-sam-kliient
+
+
+    11. Ч. 2 ст. 172-15 КУпАП: справу військового закрито (близько 1 місяця). Черговому
+    поставили у вину несвоєчасне повідомлення про самовільне залишення позиції іншим
+    військовим. Результат: суд звільнив від відповідальності через малозначність,
+    обмежився усним зауваженням; штрафу 34 000 грн вдалося уникнути. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/stattia-172-15-spravu-zakryto
+
+
+    12. Ч. 5 ст. 407 КК (СЗЧ), командир взводу: умовний строк замість ув''язнення
+    (3–4 місяці). Справа вже була в суді, санкція передбачала реальне позбавлення
+    волі; військовий залишив службу після погіршення здоров''я. Ми підготували докази
+    щодо стану здоров''я та обставин служби й обґрунтували застосування ст. 75 КК.
+    Результат: суд призначив 5 років, але звільнив від відбування з випробуванням;
+    реального ув''язнення вдалося уникнути. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/stattia-407-umovnyi-strok-zamist-uviaznennia
+
+
+    13. Ч. 5 ст. 407 КК: звільнення від кримінальної відповідальності та повернення
+    до служби. Обвинувачення вже було пред''явлено, справа розглядалася в суді. Ми
+    обґрунтували застосування ч. 5 ст. 401 КК та отримали погодження військової частини
+    на поновлення на службі. Результат: суд звільнив клієнта від кримінальної відповідальності
+    та закрив провадження; клієнт повернувся до служби. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/stattia-407-zvilnennia-vid-vidpovidalnosti
+
+
+    14. Ч. 5 ст. 407 КК: клієнт під вартою — провадження закрито (3–4 місяці). На
+    момент звернення військовий перебував під вартою, справа була в суді. Ми подали
+    клопотання з урахуванням ч. 5 ст. 401 КК і організували питання подальшої служби.
+    Результат: клопотання задоволено, кримінальне провадження закрито, клієнт повернувся
+    до служби. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/stattia-407-povernennia-do-sluzhby
+
+
+    15. СЗЧ: кримінальну справу закрито, військового поновлено (близько 3 місяців).
+    Ми супроводжували клієнта в комунікації з ДБР і військовою частиною та представляли
+    його в суді. Результат: питання кримінальної відповідальності закрито, клієнта
+    поновлено на службі. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/viiskovi/szch-spravu-zakryto-ponovlennia-na-sluzhbi
+
+
+    ДТП ТА СТ. 130 КУПАП
+
+
+    16. Ч. 1 ст. 130 КУпАП: справу закрито (близько 2 місяців). Поліція не мала належних
+    доказів, що автомобілем керував саме клієнт; перебування біля чи в автомобілі
+    не доводить керування. Результат: суд закрив провадження за відсутністю складу
+    правопорушення. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/dtp/ch-1-stattia-130-spravu-zakryto
+
+
+    17. Ст. 130 КУпАП (військовослужбовець): керування не доведено (близько 2 місяців).
+    На відео з нагрудної камери поліцейського не зафіксовано факту керування, запис
+    мав порушення безперервності. Клієнту загрожували штраф 17 000 грн і позбавлення
+    прав на рік. Результат: справу закрито через недоведеність керування. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/dtp/stattia-130-keruvannia-ne-dovedeno
+
+
+    18. Ст. 130 КУпАП (сп''яніння / відмова від огляду): справу закрито (близько 1
+    місяця). Виявили порушення при складанні протоколу. Результат: суд закрив провадження;
+    клієнт зберіг посвідчення водія та уникнув штрафу. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/dtp/stattia-130-spiianinnia-spravu-zakryto
+
+
+    19. ДТП за ст. 124 КУпАП: права збережено в апеляції (близько 2 місяців). Суд
+    першої інстанції позбавив водія прав на 6 місяців, розглянувши справу без нього.
+    Адвокат поновив строк апеляційного оскарження та подав апеляцію. Результат: апеляційний
+    суд скасував позбавлення водійських прав. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/dtp/dtp-stattia-124-prava-zberezheno
+
+
+    КРЕДИТИ ТА БОРГИ
+
+
+    20. Захист військового від завищеного кредитного боргу (2–3 місяці). Фінансова
+    компанія вимагала 56 000 грн з урахуванням відсотків і нарахувань. Результат:
+    суд залишив до сплати лише тіло кредиту — 10 000 грн замість 56 000 грн. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/kredyty/zakhyst-viiskovoho-vid-kredytnoho-borhu
+
+
+    21. Зменшення кредитного боргу через суд (3–4 місяці). Виявили порушення в розрахунку
+    відсотків. Результат: суд відмовив фінансовій компанії в завищених нарахуваннях,
+    апеляцію кредитора залишено без задоволення. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/kredyty/zmenshennia-kredytnoho-borhu-cherez-sud
+
+
+    КРИМІНАЛЬНІ СПРАВИ
+
+
+    22. Ч. 3 ст. 185 КК (крадіжка з проникненням): від розшуку до умовного строку.
+    Клієнт був оголошений у розшук, прокурор наполягав на реальному покаранні. Адвокат
+    зібрав позитивні характеристики й пояснив причини попередньої неявки. Результат:
+    суд призначив 3 роки, але звільнив від відбування з випробуванням. https://moyepravo.com.ua/uspishni-spravy-moye-pravo/kryminalni/stattia-185-umovnyi-strok'
+  style_sample: ''
+  meta: true
+  faq: true
+  examples: true
+site:
+  url: https://moyepravo.com.ua
+  max_pages: 200
+  competitors: []
+  track_weekly: true
+  rank_pages: 3
+  freshness_auto: false
+  freshness_days: 30
+  batch_cost_limit: 3.0
+query_templates:
+  uk:
+  - '{kw}'
+  - що таке {kw}
+  - як {kw}
+  - '{kw} поради'
+  - '{kw} інструкція'
+  - '{kw} огляд'
+  - '{kw} в Україні'
+  - '{kw} посібник'
+  - '{kw} пояснення'
+  ru:
+  - '{kw}'
+  - что такое {kw}
+  - как {kw}
+  - '{kw} советы'
+  - '{kw} инструкция'
+  - '{kw} обзор'
+  - '{kw} в Украине'
+  - '{kw} руководство'
+  en:
+  - '{kw}'
+  - '{kw} guide'
+  - how to {kw}
+  - what is {kw}
+  - '{kw} explained'
+  - '{kw} tips'
+  - '{kw} best practices'
 logging:
   level: INFO
   file: ~/ContentFetch/logs/contentfetch.log
   max_bytes: 5000000
   backups: 5
-
 database:
   path: ~/ContentFetch/contentfetch.db
