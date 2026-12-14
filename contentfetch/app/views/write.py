@@ -17,6 +17,7 @@ from contentfetch.app.drafts_ui import VERDICT, render_draft
 from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
+from contentfetch.core.gsc import Gsc, GscError, prompt_queries, ranking_page, site_queries
 from contentfetch.core.keywords import saved_keywords
 from contentfetch.core.sites import existing_articles, page_kind, site_pages, sync_site
 from contentfetch.core.write.brief import build_brief, render_brief
@@ -84,6 +85,18 @@ tab_new, tab_drafts = st.tabs(["New article", f"Drafts ({len(drafts)})"])
 
 
 # --------------------------------------------------------------------------- new article
+@st.cache_data(ttl=3600, show_spinner="Reading Search Console…")
+def _gsc_rows(key_file: str, prop: str) -> list[dict[str, Any]]:
+    """Our query × page data for 90 days (once an hour); [] when not connected or on error."""
+    if not key_file or not prop:
+        return []
+    try:
+        return site_queries(Gsc(key_file, prop))
+    except GscError as e:
+        st.caption(f"Search Console: {e}")
+        return []
+
+
 def _new_article(search: Search, sid: int) -> None:
     if not arts:
         st.write("This search has no extracted articles.")
@@ -177,6 +190,21 @@ def _new_article(search: Search, sid: int) -> None:
             + ", ".join(f"#{d.id} ({d.status})" for d in same_drafts[:5])
             + " (Drafts page)."
         )
+    # Search Console: what Google already shows us for this topic.
+    gsc_rows = _gsc_rows(get_secrets().gsc_credentials_file or "", cfg.site.gsc_property)
+    ranking = None
+    gsc_found: list[dict[str, Any]] = []
+    if gsc_rows:
+        ranking = ranking_page(default_kw, gsc_rows, skip=(cfg.site.url,))
+        gsc_found = prompt_queries(default_kw, gsc_rows, limit=15)
+    if ranking and ranking["page"].rstrip("/") not in {m.url.rstrip("/") for m in same}:
+        st.info(
+            f"Google already shows our page [{ranking['page']}]({ranking['page']}) for this topic: "
+            f"{ranking['impressions']} impressions in 90 days, average position "
+            f"{ranking['position']:g} (queries: {', '.join(ranking['queries'][:5])}). If it is "
+            "about the same thing, **🔄 update it** rather than write a new article that would "
+            "compete with it; if it is a service or city page, a new article linking to it is fine."
+        )
     articles = sorted(
         (
             pg
@@ -194,8 +222,8 @@ def _new_article(search: Search, sid: int) -> None:
     )  # fmt: skip
     update_url = ""
     if mode == "update":
-        urls = [m.url for m in same] + [pg.url for pg in articles if pg.url not in
-                                         {m.url for m in same}]  # fmt: skip
+        first = [m.url for m in same] + ([ranking["page"]] if ranking else [])
+        urls = list(dict.fromkeys([*first, *(pg.url for pg in articles)]))
         titles = {pg.url: pg.h1 or pg.title for pg in our_pages}
         update_url = st.selectbox(
             "Our article to update", urls, key=f"write-update-url-{sid}",
@@ -208,8 +236,6 @@ def _new_article(search: Search, sid: int) -> None:
         # Queries the page already shows for in Google: keep and strengthen them.
         ck = f"gsc-page-q-{update_url}"
         if ck not in st.session_state:
-            from contentfetch.core.gsc import Gsc, GscError
-
             try:
                 st.session_state[ck] = Gsc(get_secrets().gsc_credentials_file or "",
                                            cfg.site.gsc_property).page_queries(update_url)  # fmt: skip
@@ -221,6 +247,20 @@ def _new_article(search: Search, sid: int) -> None:
             st.caption("Queries this page already gets in Google (90 days), added to the SEO "
                        "keys: " + ", ".join(f"{r['query']} ({r['position']})" for r in page_q))  # fmt: skip
             suggested = list(dict.fromkeys([*suggested, *(r["query"] for r in page_q)]))
+    gsc_pick: list[str] = []
+    gsc_by_q = {g["query"]: g for g in gsc_found}
+    if gsc_found:
+        gsc_pick = st.multiselect(
+            "🔎 Search Console: queries we already show for, for the prompt",
+            list(gsc_by_q), default=list(gsc_by_q)[:8], key=f"write-gsc-q-{sid}-{default_kw}",
+            format_func=lambda q: f"{q} · {gsc_by_q[q]['impressions']} показів · "
+            f"позиція {gsc_by_q[q]['position']:g}",
+            help="Real phrasings people used to find our site (90 days). They go into the prompt "
+            "as «Як нас уже шукають у Google»: Claude answers each where it fits. City-page "
+            "queries are left out unless the keyword is about that city.",
+        )  # fmt: skip
+    elif gsc_rows:
+        st.caption("Search Console: no queries on this topic yet (a new topic for the site).")
     saved = saved_keywords(engine(), default_kw)
     if saved:
 
@@ -354,6 +394,8 @@ def _new_article(search: Search, sid: int) -> None:
                 max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
                 internal_links=links, other_topics=neighbours, more_links=extra_links,
                 site_url=cfg.site.url, update_url=update_url,
+                gsc_queries=[(q, gsc_by_q[q]["impressions"], gsc_by_q[q]["position"])
+                             for q in gsc_pick],
                 company=Company(about=about, strengths=strengths, author=author,
                                 cases=cases_for(cases, keyword, seo_keys),
                                 style_sample=style_sample),
@@ -365,7 +407,7 @@ def _new_article(search: Search, sid: int) -> None:
             "system": system, "user": build_user_message(brief, int(per_source), our_text, update_url),
             "neighbours": neighbours, "update_url": update_url,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
-            "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
+            "gsc_queries": gsc_pick, "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
             "max_searches": int(max_searches), "cases": bool(cases.strip()),
             "author": bool(author.strip()), "per_source": int(per_source),
             "at": __import__("datetime").datetime.now().strftime("%H:%M:%S"),
@@ -398,6 +440,8 @@ def _new_article(search: Search, sid: int) -> None:
         st.markdown(brief_md)
         st.download_button("Download brief (.md)", brief_md, file_name="brief.md",
                            mime="text/markdown", on_click="ignore")  # fmt: skip
+    if p.get("gsc_queries"):
+        st.caption("🔎 Search Console queries in the prompt: " + ", ".join(p["gsc_queries"]))
     if seo_keys:
         with st.expander(f"🔑 SEO keys in the prompt ({len(seo_keys) + 1})"):
             st.markdown(f"- **{keyword}** (main)\n" + "\n".join(f"- {k}" for k in seo_keys))

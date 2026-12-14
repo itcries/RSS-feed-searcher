@@ -252,3 +252,14 @@ Defaults chosen during the build, with the reason for each. Change any of them i
   authorized_user file next to the database (0600), path in .env; the OAuth state is checked
   against a file so the callback works in the new tab Google opens. The service-account way
   stays as an alternative.
+
+## Search Console in the prompt (2026-12-14)
+- The Write page reads our query × page data for 90 days once an hour (one GSC call) and:
+  - picks queries on the keyword's topic (a one-word topic needs that word, longer ones two
+    thirds of their words), leaving out city/branch pages' queries (a page with ≥6 siblings
+    under one path) unless the keyword is about that page; up to 8 preselected, editable;
+  - warns when Google already shows one of our pages for the topic (≥20 impressions) and puts
+    it first in the "update" list.
+- Picked queries go into the prompt as «Як нас уже шукають у Google» (impressions · position):
+  answer each where natural, not mandatory keys; ones already among the SEO keys are skipped.
+- Everything happens while building the prompt, so it works the same in Claude chat mode.

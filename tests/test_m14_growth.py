@@ -766,3 +766,50 @@ def test_gsc_google_sign_in(tmp_path) -> None:  # type: ignore[no-untyped-def]
     (tmp_path / "sa.json").write_text("{}")
     with pytest.raises(g.GscError, match="isn't an OAuth client"):
         g.read_client(str(tmp_path / "sa.json"))
+
+
+def _row(q: str, page: str, imp: int, pos: float) -> dict:  # type: ignore[type-arg]
+    return {"query": q, "page": page, "clicks": 0, "impressions": imp, "position": pos}
+
+
+def test_gsc_queries_for_topic_and_ranking_page() -> None:
+    from contentfetch.core.gsc import prompt_queries, queries_for, ranking_page
+
+    s = "https://ex.ua"
+    cities = [_row(f"військовий юрист {c}", f"{s}/lawyers/{c}", 50, 20.0)
+              for c in ("rivne", "lutsk", "kyiv", "lviv", "odesa", "uman")]  # fmt: skip
+    rows = [
+        *cities,
+        _row("військовий юрист", f"{s}/services/military", 120, 60.0),
+        _row("військовий юрист", f"{s}/", 10, 5.0),
+        _row("консультація військового юриста", f"{s}/services/military", 60, 40.0),
+        _row("оскарження рішення тцк", f"{s}/tck", 30, 12.0),
+        _row("оскарження рішення влк", f"{s}/vlk", 5, 9.0),
+    ]  # fmt: skip
+    # Two-word topics need both words: «оскарження ВЛК» doesn't take the ТЦК query.
+    assert [q["query"] for q in queries_for("оскарження ВЛК", rows)] == ["оскарження рішення влк"]
+    agg = {q["query"]: q for q in queries_for("військовий адвокат", rows, limit=50)}
+    assert agg["військовий юрист"]["impressions"] == 130
+    assert agg["військовий юрист"]["page"] == f"{s}/services/military"
+    assert agg["військовий юрист"]["position"] == round((120 * 60 + 10 * 5) / 130, 1)
+    # City pages' queries stay out of a general article…
+    assert [q["query"] for q in prompt_queries("військовий адвокат", rows)] == [
+        "військовий юрист", "консультація військового юриста"]  # fmt: skip
+    rp = ranking_page("військовий адвокат", rows, skip=(f"{s}/",))
+    assert rp is not None and rp["page"] == f"{s}/services/military" and rp["impressions"] == 190
+    assert ranking_page("оскарження ВЛК", rows) is None  # too few impressions to matter
+
+
+def test_gsc_queries_in_prompt() -> None:
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    o = PromptOptions(language="uk", keyword="військовий адвокат", template="", words=900,
+                      add_sources=False, seo_keys=["військовий юрист"],
+                      gsc_queries=[("військовий юрист", 130, 55.0),
+                                   ("консультація військового юриста", 60, 40.0)])  # fmt: skip
+    p = build_system_prompt(o)
+    assert "## Як нас уже шукають у Google" in p
+    assert "- консультація військового юриста · 60 · 40" in p
+    assert "- військовий юрист ·" not in p  # already an SEO key
+    o.gsc_queries = []
+    assert "Як нас уже шукають" not in build_system_prompt(o)

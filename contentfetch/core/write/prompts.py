@@ -67,6 +67,9 @@ class PromptOptions:
     more_links: list[tuple[str, str]] = field(default_factory=list)  # same practice, to pick from
     site_url: str = ""  # our site (its sitemap.xml is named in the prompt)
     update_url: str = ""  # updating our existing article at this URL (its text goes in the message)
+    # Search Console queries Google already shows our site for on this topic:
+    # (query, impressions in 90 days, average position).
+    gsc_queries: list[tuple[str, int, float]] = field(default_factory=list)
     company: Company = field(default_factory=Company)
     meta: bool = True  # ask for Meta title / Meta description
     faq: bool = True  # FAQ block
@@ -285,6 +288,18 @@ def build_system_prompt(o: PromptOptions) -> str:
                     "пропускай. Перед виведенням подумки перевір, що кожен ключ є в тексті.",
                 ]
             )
+        )
+    gsc = [g for g in o.gsc_queries if g[0].strip().lower() not in
+           {k.lower() for k in [o.keyword, *keys]}]  # fmt: skip
+    if gsc:
+        add(
+            "\n## Як нас уже шукають у Google (Search Console, 90 днів)\n"
+            "За цими запитами Google уже показує наш сайт — це живі формулювання наших "
+            "клієнтів (покази · середня позиція):\n"
+            + "\n".join(f"- {q} · {n} · {pos:g}" for q, n, pos in gsc)
+            + "\nДай на кожен пряму відповідь у статті: у H2/H3, першому реченні розділу або "
+            "питанні FAQ — там, де це природно. Не обовʼязкові ключі: не вставляй дослівно, "
+            "якщо звучить штучно, і не повторюй один запит кілька разів."
         )
     if o.meta:
         add(

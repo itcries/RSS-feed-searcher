@@ -220,3 +220,95 @@ def finish_sign_in(client: dict[str, str], code: str, redirect_uri: str, dest: P
         "client_secret": client["client_secret"], "refresh_token": refresh,
     }))  # fmt: skip
     dest.chmod(0o600)
+
+
+# --------------------------------------------------------------------------- queries for a topic
+
+
+def site_queries(g: Gsc, days: int = 90) -> list[dict[str, Any]]:
+    """Every query × page row of the last ``days`` days (one call; up to 25,000 rows)."""
+    end = date.today() - timedelta(days=LAG_DAYS)
+    rows = g.query(end - timedelta(days=days), end, ["query", "page"], row_limit=25000)
+    return [{"query": r["keys"][0], "page": r["keys"][1], "clicks": int(r["clicks"]),
+             "impressions": int(r["impressions"]), "position": float(r["position"])}
+            for r in rows]  # fmt: skip
+
+
+def queries_for(keyword: str, rows: list[dict[str, Any]], limit: int = 15,
+                exact: bool = False) -> list[dict[str, Any]]:  # fmt: skip
+    """Our queries on the keyword's topic, most shown first: query, page (the one Google shows
+    most), clicks, impressions, position. A one-word topic needs that word; longer ones need
+    at least two thirds of their words (so «оскарження ВЛК» doesn't pick «оскарження … ТЦК»)."""
+    import math
+
+    from contentfetch.core.sites import _topic_stems
+
+    ks = _topic_stems(keyword)
+    if not ks:
+        return []
+    need = max(1, math.ceil(len(ks) * 2 / 3))
+    by_q: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        q = r["query"].strip().lower()
+        if (q == keyword.strip().lower() and not exact) or len(ks & _topic_stems(q)) < need:
+            continue
+        a = by_q.setdefault(q, {"query": q, "page": r["page"], "clicks": 0, "impressions": 0,
+                                "_pos": 0.0, "_top": 0})  # fmt: skip
+        a["clicks"] += r["clicks"]
+        a["impressions"] += r["impressions"]
+        a["_pos"] += r["position"] * r["impressions"]
+        if r["impressions"] > a["_top"]:
+            a["page"], a["_top"] = r["page"], r["impressions"]
+    out = []
+    for a in by_q.values():
+        a["position"] = round(a.pop("_pos") / max(a["impressions"], 1), 1)
+        a.pop("_top")
+        out.append(a)
+    return sorted(out, key=lambda a: (-a["impressions"], a["position"]))[:limit]
+
+
+def ranking_page(keyword: str, rows: list[dict[str, Any]], min_impressions: int = 20,
+                 skip: tuple[str, ...] = ()) -> dict[str, Any] | None:  # fmt: skip
+    """Our page Google already shows most for this topic (impressions, average position), if
+    it shows it often enough to matter: a new article on the same topic would compete with it."""
+    pages: dict[str, dict[str, Any]] = {}
+    for q in queries_for(keyword, rows, limit=500, exact=True):
+        p = pages.setdefault(q["page"], {"page": q["page"], "impressions": 0, "_pos": 0.0,
+                                         "queries": []})  # fmt: skip
+        p["impressions"] += q["impressions"]
+        p["_pos"] += q["position"] * q["impressions"]
+        p["queries"].append(q["query"])
+    best = max(
+        (p for p in pages.values() if p["page"].rstrip("/") not in {s.rstrip("/") for s in skip}),
+        key=lambda p: p["impressions"], default=None,
+    )  # fmt: skip
+    if not best or best["impressions"] < min_impressions:
+        return None
+    best["position"] = round(best.pop("_pos") / best["impressions"], 1)
+    return best
+
+
+def branch_pages(rows: list[dict[str, Any]], min_siblings: int = 6) -> set[str]:
+    """Pages that are one of many siblings (/lawyers/rivne, /lawyers/lutsk…): city or branch
+    pages. Their queries carry a place name and don't belong in a general article."""
+    from collections import defaultdict
+    from urllib.parse import urlsplit
+
+    kids: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        path = urlsplit(r["page"]).path.rstrip("/")
+        if path.count("/") >= 2:
+            kids[path.rsplit("/", 1)[0]].add(r["page"])
+    return {u for group in kids.values() if len(group) >= min_siblings for u in group}
+
+
+def prompt_queries(
+    keyword: str, rows: list[dict[str, Any]], limit: int = 10
+) -> list[dict[str, Any]]:
+    """Queries to suggest for an article: on topic, and without city pages' queries unless the
+    keyword itself is about that city page's topic."""
+    found = queries_for(keyword, rows, limit=60)
+    branches = branch_pages(rows)
+    home = ranking_page(keyword, rows)
+    own = home["page"] if home and home["page"] in branches else ""
+    return [q for q in found if q["page"] not in branches or q["page"] == own][:limit]
