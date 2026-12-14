@@ -198,3 +198,15 @@ Defaults chosen during the build, with the reason for each. Change any of them i
   can't find on Google. With research on, it checks the live Google results first.
 - Meta title/description carry only the topic, benefit and call to action: no fees, fines,
   article numbers, dates or day counts. The SEO checklist flags such details.
+
+## Keyword difficulty in the background; saved keywords on the Write page (2026-12-14)
+- Difficulty used to be checked only by a button, 20–30 keywords at a time, so most rows showed
+  an empty Difficulty and "None" in Level. Now opening a research checks the 100 most popular
+  keywords the table shows (not word-order variants, not already on our site) in a background
+  thread; results are saved after every 10 keywords and the table refreshes by itself. The
+  button checks the selected keywords or all the rest. About 1.5 s per keyword; if the search
+  engines rate-limit (two chunks in a row fail), it stops and the page says to retry later.
+  Unchecked rows show an empty Level instead of "None".
+- Write page: a picker with keywords saved by Keyword Research (closest to the main keyword
+  first, with popularity and difficulty) adds them to the SEO keys field, keeping what was
+  already typed, so they go into the prompt.

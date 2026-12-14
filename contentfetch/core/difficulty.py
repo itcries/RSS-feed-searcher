@@ -14,6 +14,7 @@ difficulty = 100 × (0.65 × average site strength + 0.35 × targeting).
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -177,3 +178,78 @@ async def check(
 def opportunity(popularity: float, difficulty: float) -> float:
     """High when people search for it a lot and the competition is weak (0–100)."""
     return round(popularity * (100 - difficulty) / 100, 1)
+
+
+# --------------------------------------------------------------------------- background check
+# The Keyword Research page starts this so difficulty fills in by itself while the user works.
+# One thread per research run; results are saved to the run after every chunk, so the table
+# fills in gradually and nothing is lost if the app stops.
+
+_bg: dict[int, dict[str, Any]] = {}
+_bg_lock = threading.Lock()
+
+
+def background_status(run_id: int) -> dict[str, Any] | None:
+    """{"done", "total", "running", "error"} for this run, or None if never started here."""
+    with _bg_lock:
+        st = _bg.get(run_id)
+        return dict(st) if st else None
+
+
+def apply_results(rows: list[dict[str, Any]], results: list[Difficulty]) -> list[dict[str, Any]]:
+    """Keyword rows with the difficulty of the checked ones filled in (errors are skipped)."""
+    by_kw = {d.keyword: d for d in results if not d.error}
+    out = []
+    for r in rows:
+        d = by_kw.get(r["keyword"])
+        if d is not None:
+            r = {**r, "difficulty": d.score, "kd_label": d.label,
+                 "opportunity": opportunity(r.get("popularity") or 0, d.score),
+                 "kd_strength": d.strength, "kd_targeting": d.targeting, "kd_top": d.top}  # fmt: skip
+        out.append(r)
+    return out
+
+
+def start_background(engine: Any, run_id: int, keywords: list[tuple[str, str]], base_url: str,
+                     chunk: int = 10) -> bool:  # fmt: skip
+    """Check ``[(keyword, language)]`` in a background thread. False if one is running."""
+    from sqlmodel import Session
+
+    from contentfetch.db.models import KeywordResearch
+
+    with _bg_lock:
+        if _bg.get(run_id, {}).get("running") or not keywords:
+            return False
+        _bg[run_id] = {"done": 0, "total": len(keywords), "running": True, "error": ""}
+
+    def work() -> None:
+        failed_in_row = 0
+        try:
+            for i in range(0, len(keywords), chunk):
+                part = keywords[i : i + chunk]
+                results = asyncio.run(check(part, base_url))
+                with Session(engine) as s:
+                    run = s.get(KeywordResearch, run_id)
+                    if run is None:
+                        return
+                    run.keywords = apply_results(list(run.keywords), results)
+                    s.add(run)
+                    s.commit()
+                errors = [d.error for d in results if d.error]
+                with _bg_lock:
+                    _bg[run_id]["done"] += len(part)
+                    if errors:
+                        _bg[run_id]["error"] = errors[0]
+                # Two chunks in a row with nothing found: search engines are blocking us.
+                failed_in_row = failed_in_row + 1 if len(errors) == len(part) else 0
+                if failed_in_row >= 2:
+                    return
+        except Exception as e:  # never let a background error break the page
+            with _bg_lock:
+                _bg[run_id]["error"] = type(e).__name__
+        finally:
+            with _bg_lock:
+                _bg[run_id]["running"] = False
+
+    threading.Thread(target=work, name=f"difficulty-{run_id}", daemon=True).start()
+    return True

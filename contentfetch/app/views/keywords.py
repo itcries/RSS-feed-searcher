@@ -13,8 +13,7 @@ from sqlmodel import Session, col, select
 from contentfetch.app.state import engine
 from contentfetch.app.ui import page_header, searxng_warning
 from contentfetch.config import get_config
-from contentfetch.core.difficulty import check as check_difficulty
-from contentfetch.core.difficulty import opportunity
+from contentfetch.core.difficulty import background_status, start_background
 from contentfetch.core.jobs.queue import enqueue
 from contentfetch.core.keywords import (
     INTENT_LABELS,
@@ -31,7 +30,7 @@ from contentfetch.core.sites import covering_page, site_pages
 from contentfetch.db.models import KeywordResearch, PlanItem
 
 MAX_QUERIES_PER_SEARCH = 30
-MAX_DIFFICULTY_CHECKS = 30
+AUTO_DIFFICULTY_CHECKS = 100  # checked automatically; the rest by the button
 
 page_header(
     "🔑 Keyword Research",
@@ -121,6 +120,7 @@ for r in rows:
     m = covering_page(r["keyword"], our_pages) if our_pages else None
     r["on_our_site"] = m.url if m else ""
 df = keywords_frame(rows)
+df["kd_label"] = df["kd_label"].fillna("")
 
 # --------------------------------------------------------------------------- filters
 with st.container(border=True):
@@ -163,6 +163,47 @@ if hide_ours:
 view = df[mask].sort_values(sort_by, ascending=sort_by == "difficulty", na_position="last")
 view_rows = [r for r in rows if r["keyword"] in set(view["keyword"])]
 clusters = cluster_table(view_rows)
+
+# Difficulty fills in by itself: the most popular unchecked keywords are checked in the
+# background as soon as the research is opened (once per run while the app is running).
+if background_status(run.id) is None:
+    _todo = [
+        (r["keyword"], r.get("language") or "uk")
+        # Keywords the table shows by default (not word-order variants, not already on our
+        # site) first, most popular first.
+        for r in sorted(
+            rows,
+            key=lambda r: (
+                bool(r.get("variant_of") or r.get("on_our_site")),
+                -(r.get("popularity") or 0),
+            ),
+        )
+        if r.get("difficulty") is None
+    ][:AUTO_DIFFICULTY_CHECKS]
+    start_background(engine(), run.id, _todo, cfg.search.searxng_url)
+
+
+@st.fragment(run_every=3)
+def _difficulty_progress() -> None:
+    bg = background_status(run.id)
+    if not bg:
+        return
+    if bg["running"]:
+        st.progress(bg["done"] / max(bg["total"], 1),
+                    text=f"📊 Checking difficulty in the background… {bg['done']}/{bg['total']} "
+                    "(the table updates by itself)")  # fmt: skip
+        if bg["done"] and bg["done"] != st.session_state.get(f"kwbg-{run.id}"):
+            st.session_state[f"kwbg-{run.id}"] = bg["done"]
+            st.rerun(scope="app")
+    elif st.session_state.get(f"kwbg-{run.id}") != "done":
+        st.session_state[f"kwbg-{run.id}"] = "done"
+        st.rerun(scope="app")
+    elif bg["error"]:
+        st.caption(f"⚠️ Some keywords couldn't be checked ({bg['error']}). Press "
+                   "**📊 Check difficulty** later to retry them.")  # fmt: skip
+
+
+_difficulty_progress()
 
 checked = view["difficulty"].notna()
 mc = st.columns(6)
@@ -279,43 +320,19 @@ with st.container(border=True):
     st.markdown(f"**Use the keywords** · {len(use)} selected" if use else
                 "**Use the keywords** · tick keywords (✓) in the Keywords tab")  # fmt: skip
     a = st.columns(5)
-    unchecked_top = [
-        r["keyword"] for _, r in view.sort_values("popularity", ascending=False).iterrows()
+    lang_of = {r["keyword"]: r["language"] for r in run.keywords}
+    unchecked = [
+        r["keyword"]
+        for _, r in pd.concat([view, df[~df["keyword"].isin(view["keyword"])]]).iterrows()
         if pd.isna(r["difficulty"])
-    ][:20]  # fmt: skip
-    to_check = (use or unchecked_top)[:MAX_DIFFICULTY_CHECKS]
-    if a[0].button(f"📊 Check difficulty ({len(to_check)})", disabled=not to_check,
-                   help="One search per keyword (2–3 s each): the selected ones, or the 20 most "
-                   "popular unchecked."):  # fmt: skip
-        lang_of = {r["keyword"]: r["language"] for r in run.keywords}
-        bar = st.progress(0.0, text="Checking who ranks now…")
-        results = asyncio.run(
-            check_difficulty(
-                [(k, lang_of.get(k, "uk")) for k in to_check], cfg.search.searxng_url,
-                progress=lambda d, t: bar.progress(d / t, text=f"Checking who ranks now… {d}/{t}"),
-            )
-        )  # fmt: skip
-        bar.empty()
-        by_kw = {d.keyword: d for d in results}
-        failed = [d for d in results if d.error]
-        new_rows = []
-        for r in run.keywords:
-            dif = by_kw.get(r["keyword"])
-            if dif is not None and not dif.error:
-                r = {**r, "difficulty": dif.score, "kd_label": dif.label,
-                     "opportunity": opportunity(r["popularity"], dif.score),
-                     "kd_strength": dif.strength, "kd_targeting": dif.targeting, "kd_top": dif.top}  # fmt: skip
-            new_rows.append(r)
-        with Session(engine()) as s2:
-            db_run = s2.get(KeywordResearch, run.id)
-            if db_run is not None:
-                db_run.keywords = new_rows
-                s2.add(db_run)
-                s2.commit()
-        if failed:
-            st.warning(
-                f"{len(failed)} keywords couldn't be checked ({failed[0].error}). Try later."
-            )
+    ]  # what the filters show first, in the table's order; then the rest  # fmt: skip
+    to_check = [k for k in use if k in unchecked] if use else unchecked
+    running = (background_status(run.id) or {}).get("running", False)
+    if a[0].button(f"📊 Check difficulty ({len(to_check)})", disabled=not to_check or running,
+                   help="Runs in the background, about 1.5 s per keyword: the selected ones, or "
+                   "all unchecked (most popular first). The table fills in as it goes."):  # fmt: skip
+        start_background(engine(), run.id, [(k, lang_of.get(k, "uk")) for k in to_check],
+                         cfg.search.searxng_url)  # fmt: skip
         st.rerun()
     if a[1].button("🔎 Search sources", disabled=not use, type="primary",
                    help="Creates a search with the selected keywords as queries."):  # fmt: skip

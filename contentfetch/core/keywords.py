@@ -434,3 +434,33 @@ def to_excel(rows: list[dict[str, Any]], title: str = "Keywords") -> bytes:
                 width = max(len(str(c.value or "")) for c in col[:200])
                 ws.column_dimensions[col[0].column_letter].width = min(60, max(10, width + 2))
     return buf.getvalue()
+
+
+def saved_keywords(engine: Any, topic: str, limit: int = 400) -> list[dict[str, Any]]:
+    """Keywords from every Keyword Research run, closest to ``topic`` first.
+
+    One row per keyword (the latest run wins): {"keyword", "popularity", "difficulty",
+    "kd_label", "related"} — related = the number of the topic's words it shares.
+    """
+    from sqlmodel import Session, col, select
+
+    from contentfetch.core.rank.text import tokenize
+    from contentfetch.db.models import KeywordResearch
+
+    with Session(engine) as s:
+        runs = list(s.exec(select(KeywordResearch).order_by(col(KeywordResearch.id))))
+    rows: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        for r in run.keywords or []:
+            kw = str(r.get("keyword") or "").strip()
+            if kw:
+                rows[kw.lower()] = r
+    words = set(tokenize(topic, drop_stopwords=True))
+    out = [
+        {"keyword": r["keyword"], "popularity": r.get("popularity") or 0,
+         "difficulty": r.get("difficulty"), "kd_label": r.get("kd_label") or "",
+         "related": len(words & set(tokenize(r["keyword"], drop_stopwords=True)))}
+        for r in rows.values()
+    ]  # fmt: skip
+    out.sort(key=lambda r: (-r["related"], -r["popularity"]))
+    return out[:limit]

@@ -541,3 +541,32 @@ def test_meta_tags_without_extra_details() -> None:
     for found in ("судовий збір", "1211 грн", "10 днів", "ст. 74", "01.02.2026"):
         assert any(found in m for m in _META_DETAIL_RE.findall(bad)), found
     assert not _META_DETAIL_RE.search("Оскарження рішення ВЛК у 2026 році: як діяти — Моє Право")
+
+
+def test_saved_keywords_closest_first(engine) -> None:  # type: ignore[no-untyped-def]
+    from sqlmodel import Session
+
+    from contentfetch.core.keywords import saved_keywords
+    from contentfetch.db.models import KeywordResearch
+
+    with Session(engine) as s:
+        s.add(KeywordResearch(keywords=[
+            {"keyword": "розлучення через суд", "popularity": 90},
+            {"keyword": "оскарження влк ціна", "popularity": 20, "difficulty": 24.4,
+             "kd_label": "easy"},
+            {"keyword": "оскарження влк до суду", "popularity": 100},
+        ]))  # fmt: skip
+        s.commit()
+    out = saved_keywords(engine, "оскарження ВЛК")
+    assert [r["keyword"] for r in out][:2] == ["оскарження влк до суду", "оскарження влк ціна"]
+    assert out[1]["difficulty"] == 24.4 and out[-1]["keyword"] == "розлучення через суд"
+
+
+def test_apply_difficulty_results() -> None:
+    from contentfetch.core.difficulty import Difficulty, apply_results
+
+    rows = [{"keyword": "a", "popularity": 50}, {"keyword": "b", "popularity": 80}]
+    out = apply_results(rows, [Difficulty("a", 40.0, "medium", 0.5, 0.2, 10),
+                               Difficulty("b", 0.0, "unknown", 0, 0, 0, error="blocked")])  # fmt: skip
+    assert out[0]["difficulty"] == 40.0 and out[0]["opportunity"] == 30.0
+    assert "difficulty" not in out[1]  # a failed check leaves the row unchecked

@@ -16,6 +16,7 @@ from contentfetch.app.drafts_ui import VERDICT, render_draft
 from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
+from contentfetch.core.keywords import saved_keywords
 from contentfetch.core.sites import sync_site
 from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
@@ -144,6 +145,28 @@ def _new_article(search: Search, sid: int) -> None:
         if q.strip() and q.strip().lower() != default_kw.strip().lower()
         and not re.match(r"^(uk|ru|en):", q.strip())
     ]  # fmt: skip
+    saved = saved_keywords(engine(), default_kw)
+    if saved:
+
+        def _label(k: str) -> str:
+            r = by_kw[k]
+            kd = f" · складність {r['difficulty']:.0f}" if r["difficulty"] is not None else ""
+            return f"{k} · популярність {r['popularity']:.0f}{kd}"
+
+        by_kw = {r["keyword"]: r for r in saved}
+        picked = st.multiselect(
+            "➕ Add saved keywords from Keyword Research to the SEO keys",
+            list(by_kw), key=f"write-saved-kw-{sid}", format_func=_label,
+            placeholder="Type to search; the closest to the main keyword are on top",
+            help="Picked keywords are added to the SEO keys field below and go into the prompt.",
+        )  # fmt: skip
+        suggested = list(dict.fromkeys([*suggested, *picked]))
+    seo_key = f"write-seo-{sid}-{zlib.crc32('|'.join(suggested).encode())}"
+    # Keep what was already typed in the field when the key list changes.
+    typed = st.session_state.get(f"write-seo-last-{sid}", "")
+    seo_default = list(
+        dict.fromkeys([*(k.strip() for k in re.split(r"[\n,;]", typed) if k.strip()), *suggested])
+    )
     with st.form(key=f"article-settings-{sid}"):
         c1, c2, c3 = st.columns([1, 2, 1])
         language = c1.selectbox(
@@ -160,9 +183,9 @@ def _new_article(search: Search, sid: int) -> None:
         keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}")
         seo_txt = st.text_area(
             "SEO keys (one per line or comma-separated; the main keyword is added automatically)",
-            "\n".join(suggested),
-            # New keys added to the search refresh the field (the key changes with them).
-            key=f"write-seo-{sid}-{zlib.crc32('|'.join(suggested).encode())}", height=140,
+            "\n".join(seo_default),
+            # New keys (from the search or picked above) refresh the field: the key changes.
+            key=seo_key, height=140,
             help="Each key goes into the prompt as a numbered list; Claude uses every one 1–3 "
             "times, spread over headings and text.",
         )  # fmt: skip
@@ -229,6 +252,7 @@ def _new_article(search: Search, sid: int) -> None:
         links = internal_links(engine(), cfg, topic_text)
         extra_links = more_links(engine(), cfg, topic_text, links)
         neighbours = other_topics(engine(), keyword, topic_text)
+        st.session_state[f"write-seo-last-{sid}"] = seo_txt
         seo_keys = list(dict.fromkeys(k.strip() for k in re.split(r"[\n,;]", seo_txt) if k.strip()))
         template = next((t.instructions for t in templates if t.name == tpl_name), "")
         system = build_system_prompt(
