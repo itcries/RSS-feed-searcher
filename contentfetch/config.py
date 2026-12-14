@@ -230,6 +230,8 @@ class SiteConfig(BaseModel):
     freshness_auto: bool = False  # monthly legal check of drafts (costs Claude API)
     freshness_days: int = Field(30, ge=7, le=365)
     batch_cost_limit: float = Field(3.0, ge=0.1, le=100)  # $ per "write next N" run
+    # Google Search Console property: "sc-domain:example.com" or "https://example.com/".
+    gsc_property: str = ""
 
 
 class LoggingConfig(BaseModel):
@@ -294,6 +296,8 @@ class Secrets(BaseSettings):
     tavily_api_key: SecretStr | None = None
     serpapi_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None  # Claude writer (Write page)
+    # Path to the Google service-account JSON key with read access to Search Console.
+    gsc_credentials_file: str | None = None
 
     def get(self, provider: str) -> str | None:
         """Return the key for ``provider`` or ``None`` if not configured."""

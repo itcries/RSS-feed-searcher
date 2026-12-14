@@ -423,6 +423,69 @@ with tabs[7]:
         step=0.5,
     )
 
+    st.markdown("**Google Search Console** (free: real clicks, impressions, positions, queries)")
+    gsc_file = secrets.gsc_credentials_file or ""
+    with st.expander("How to connect (about 10 minutes, once)", expanded=not gsc_file):
+        st.markdown(
+            "1. Open [Google Cloud Console](https://console.cloud.google.com/) with the Google "
+            "account that has your Search Console, and create a project (any name).\n"
+            "2. In **APIs & Services → Library**, find **Google Search Console API** and press "
+            "**Enable**.\n"
+            "3. In **IAM & Admin → Service accounts**, create a service account (no roles needed), "
+            "open it → **Keys → Add key → Create new key → JSON**. A .json file downloads.\n"
+            "4. Upload that file below. The app shows the service account's e-mail.\n"
+            "5. In [Search Console](https://search.google.com/search-console) → your site → "
+            "**Settings → Users and permissions → Add user**: paste that e-mail, permission "
+            "**Restricted** (read-only is enough).\n"
+            "6. Press **Check connection**, pick your property and **💾 Save settings**."
+        )
+    up = st.file_uploader("Service account key (.json)", type=["json"], key="gsc-key")
+    if up is not None and st.button("Save the key file"):
+        import json as _json
+
+        try:
+            data = _json.loads(up.getvalue())
+            assert data.get("type") == "service_account" and data.get("client_email")
+        except Exception:
+            st.error("This isn't a service account key file.")
+        else:
+            dest = cfg.db_path.parent / "gsc-key.json"
+            dest.write_bytes(up.getvalue())
+            dest.chmod(0o600)
+            write_env_key("gsc_credentials_file", str(dest))
+            st.toast("Key saved")
+            st.rerun()
+    if gsc_file:
+        from contentfetch.core.gsc import Gsc, GscError, service_email
+
+        st.caption(f"Key: `{gsc_file}` · add this e-mail in Search Console: "
+                   f"`{service_email(gsc_file) or '?'}`")  # fmt: skip
+        if st.button("Check connection"):
+            try:
+                st.session_state["gsc-sites"] = Gsc(gsc_file, "-").sites()
+            except GscError as e:
+                st.error(str(e))
+        found = st.session_state.get("gsc-sites")
+        if found is not None and not found:
+            st.warning("Connected, but no properties yet: add the e-mail above as a user in "
+                       "Search Console and check again (it can take a minute).")  # fmt: skip
+        options = list(
+            dict.fromkeys([*(found or []), *([site.gsc_property] if site.gsc_property else [])])
+        )
+        if options:
+            site.gsc_property = st.selectbox(
+                "Search Console property", options,
+                index=options.index(site.gsc_property) if site.gsc_property in options else 0,
+            )  # fmt: skip
+        else:
+            site.gsc_property = st.text_input(
+                "Search Console property", site.gsc_property,
+                placeholder="sc-domain:moyepravo.com.ua  or  https://moyepravo.com.ua/",
+            )  # fmt: skip
+        if st.button("Disconnect Search Console"):
+            write_env_key("gsc_credentials_file", "")
+            st.rerun()
+
 # --------------------------------------------------------------------------- maintenance
 with tabs[8]:
     with engine().connect() as conn:

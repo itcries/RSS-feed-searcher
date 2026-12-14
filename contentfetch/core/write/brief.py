@@ -103,6 +103,7 @@ class Brief:
     target_words: int
     # Phrases (2–3 words) several sources use: LSI / semantically related wording.
     lsi_phrases: list[str] = field(default_factory=list)
+    serp_pages: int = 0  # pages the analysis covers (more than ``sources`` when the SERP is used)
 
 
 def _words(text: str) -> list[str]:
@@ -284,9 +285,15 @@ def _lsi_phrases(sources: list[Source], keyword: str, limit: int = 20) -> list[s
     return [forms[k].most_common(1)[0][0] for k in out]
 
 
-def build_brief(keyword: str, sources: list[Source]) -> Brief:
-    outline = _cluster_headings(sources)
-    words = [s.word_count for s in sources if s.word_count]
+def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None = None) -> Brief:
+    """Brief for ``sources`` (sent to Claude in full).
+
+    With ``serp`` (every page the search found, same numbering), the outline, gaps, questions,
+    facts and phrases describe the whole search results, not only the pages sent in full.
+    """
+    pages = serp or sources
+    outline = _cluster_headings(pages)
+    words = [s.word_count for s in pages if s.word_count]
     target = int(statistics.median(words)) if words else 1200
     target = max(600, min(3000, round(target * 1.1 / 100) * 100))
     return Brief(
@@ -294,10 +301,11 @@ def build_brief(keyword: str, sources: list[Source]) -> Brief:
         sources=sources,
         outline=[i for i in outline if len(i.sources) >= 2][:25],
         gaps=[i for i in outline if len(i.sources) == 1][:15],
-        questions=_questions(sources),
-        facts=_facts(sources),
-        key_terms=_key_terms(sources, keyword),
-        lsi_phrases=_lsi_phrases(sources, keyword),
+        questions=_questions(pages),
+        facts=_facts(pages),
+        key_terms=_key_terms(pages, keyword),
+        lsi_phrases=_lsi_phrases(pages, keyword),
+        serp_pages=len(pages),
         target_words=target,
     )
 
@@ -309,7 +317,14 @@ def _refs(ns: list[int]) -> str:
 def render_brief(brief: Brief) -> str:
     """The brief as Markdown (shown on the Write page and sent to Claude)."""
     out = [f"# Content brief: {brief.keyword}", ""]
-    out.append(f"Sources: {len(brief.sources)} · suggested length: ~{brief.target_words} words")
+    if brief.serp_pages > len(brief.sources):
+        out.append(
+            f"Search results analysed: {brief.serp_pages} pages · sent in full: "
+            f"{len(brief.sources)} (listed at the end; other [n] are pages from the search "
+            f"results) · suggested length: ~{brief.target_words} words"
+        )
+    else:
+        out.append(f"Sources: {len(brief.sources)} · suggested length: ~{brief.target_words} words")
     out.append("")
     out.append("## Sections most sources cover")
     out += [f"- {i.heading} ({_refs(i.sources)})" for i in brief.outline] or ["- (none shared)"]

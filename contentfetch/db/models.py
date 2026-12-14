@@ -226,6 +226,9 @@ class Draft(SQLModel, table=True):
     fresh_notes: str = Field(default="", sa_column=Column(Text))
     revision_of: int | None = None  # draft this version was rewritten from
     comments: str = Field(default="", sa_column=Column(Text))  # the client's comments
+    published_url: str = ""  # our page with this article (for Search Console tracking)
+    published_at: date | None = None
+    update_of: str = ""  # URL of our existing article this draft updates ("" = a new article)
 
 
 class KeywordResearch(SQLModel, table=True):

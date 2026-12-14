@@ -62,6 +62,9 @@ _ADDED_COLUMNS = [
     ("draft", "fresh_checked_at", "DATETIME"),
     ("draft", "fresh_status", "VARCHAR NOT NULL DEFAULT ''"),
     ("draft", "fresh_notes", "TEXT DEFAULT ''"),
+    ("draft", "published_url", "VARCHAR NOT NULL DEFAULT ''"),
+    ("draft", "published_at", "DATE"),
+    ("draft", "update_of", "VARCHAR NOT NULL DEFAULT ''"),
 ]
 
 

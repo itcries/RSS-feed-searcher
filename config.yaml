@@ -110,7 +110,7 @@ writer:
   model: claude-sonnet-5-5
   effort: medium
   max_tokens: 32000
-  max_sources: 10
+  max_sources: 8
   max_words_per_source: 1500
   max_overlap_percent: 8.0
   research: true

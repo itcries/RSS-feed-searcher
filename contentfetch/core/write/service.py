@@ -16,6 +16,7 @@ from contentfetch.core.sites import (
     link_candidates,
     page_kind,
     practice_pages,
+    relevant_cases,
     site_pages,
 )
 from contentfetch.core.write.brief import Brief, build_brief
@@ -83,7 +84,7 @@ def other_topics(engine: Engine, keyword: str, text: str, limit: int = 6) -> lis
     return [n for _, n in scored[:limit]]
 
 
-def best_sources(engine: Engine, search_id: int, n: int = 6, min_score: float = 30) -> list[int]:
+def best_sources(engine: Engine, search_id: int, n: int = 5, min_score: float = 30) -> list[int]:
     with Session(engine) as s:
         arts = s.exec(
             select(Article)
@@ -92,6 +93,19 @@ def best_sources(engine: Engine, search_id: int, n: int = 6, min_score: float = 
         ).all()
     good = [a.id for a in arts if a.id is not None and a.score >= min_score]
     return (good or [a.id for a in arts if a.id is not None])[:n]
+
+
+NO_MATCHING_CASES = (
+    "Кейсів саме на цю тему в нашому списку немає. Якщо серед внутрішніх посилань є [кейс] на "
+    "цю або суміжну тему — згадай його з посиланням, описуючи лише те, що видно з його назви."
+)
+
+
+def cases_for(cases: str, keyword: str, seo_keys: list[str]) -> str:
+    """Only our cases that fit the topic (the full list is long and mostly off-topic)."""
+    if not cases.strip():
+        return ""
+    return relevant_cases(cases, " ".join([keyword, *seo_keys])) or NO_MATCHING_CASES
 
 
 def options_for(
@@ -127,7 +141,7 @@ def options_for(
             about=wr.company_about,
             strengths=wr.strengths,
             author=wr.author,
-            cases=wr.cases,
+            cases=cases_for(wr.cases, keyword, seo_keys),
             style_sample=wr.style_sample,
         ),
         meta=wr.meta,
@@ -155,7 +169,19 @@ def write_draft(
     sources = article_sources(engine, source_ids)
     if not sources:
         raise WriterError("No sources to write from.")
-    brief = build_brief(keyword, sources)
+    with Session(engine) as s:
+        all_ids = [
+            a.id
+            for a in s.exec(
+                select(Article)
+                .where(Article.search_id == search.id, col(Article.duplicate_of).is_(None))
+                .order_by(col(Article.rank))
+            ).all()
+            if a.id is not None
+        ]
+    serp = article_sources(engine, all_ids)
+    by_url = {x.url: x for x in serp}
+    brief = build_brief(keyword, [by_url.get(x.url, x) for x in sources], serp=serp or None)
     opts = options_for(engine, cfg, brief, keyword, language, seo_keys, template_name)
     stream = ArticleStream(
         make_client(api_key), model=cfg.writer.model, effort=cfg.writer.effort,
@@ -183,3 +209,16 @@ def write_draft(
         sources,
     )  # fmt: skip
     return draft, result
+
+
+async def read_our_page(cfg: AppConfig, url: str) -> tuple[str, str]:
+    """(title, Markdown text) of our published page, read now (no cache); ("", "") if unreadable."""
+    from contentfetch.core.extract.extractor import decode_html, extract_article
+    from contentfetch.core.fetch.fetcher import Fetcher
+
+    async with Fetcher(cfg.fetch) as f:
+        r = await f.fetch(url)
+    if not r.ok or r.is_pdf:
+        return "", ""
+    ex = extract_article(decode_html(r.body), r.final_url or url)
+    return (ex.title, ex.markdown) if ex else ("", "")

@@ -221,3 +221,25 @@ Defaults chosen during the build, with the reason for each. Change any of them i
   check runs at a time across the app; a check stopped by a rate limit or network error is
   started again ~2 minutes later while the Keyword Research page is open. Keywords with no
   search results at all are not retried.
+
+## Shorter prompt, fewer full sources, per-topic cases, updates, Search Console (2026-12-14)
+- Prompt rules regrouped so each requirement is stated once (SERP + uniqueness, structure + AI
+  search + form, keys, meta, E-E-A-T + facts + examples): rules 2788 → 2351 words, nothing
+  dropped. Internal linking (articles, cases, services, sitemap) is unchanged.
+- Only the best 5 sources go in full (was 8; max 8); the brief (outline, gaps, questions, facts)
+  is built from every page the search found, keeping their numbers. Same for plan jobs.
+- Cases: only the ones that fit each article's topic and keys go into its prompt (same
+  practice / shared words, up to 3); none fit → Claude uses [кейс] pages from the links list.
+  Russian case pages (/ru/uspeshnye-dela…) are now recognised as cases.
+- Rewrite with corrections works through Claude chat too (prompt to copy, answer pasted back,
+  saved as a new version): no automatic second pass, to keep API costs down.
+- One query = one article: the Write page warns when our site already has an article for the
+  keyword (title/H1, articles only) or another search has a draft for it, and offers
+  "Update our existing article": our page is read now and Claude updates it (keeps what is
+  right, refreshes norms, adds what the SERP has and it lacks). With Search Console, the
+  queries the page already gets are added to the SEO keys.
+- Search Console (read-only, service-account JSON key uploaded in Settings, path in .env, the
+  key file never in the repo/DB/logs): new Search Console page — published articles' clicks,
+  impressions, position since publication, grouped by article type / new vs update / research
+  ("what works"); pages losing clicks; queries at positions 8–20. Drafts get a published URL
+  and date.

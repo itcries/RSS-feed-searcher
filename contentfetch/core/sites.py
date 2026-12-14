@@ -266,7 +266,7 @@ def absolute(site: str, path: str) -> str:
 _SERVICE = re.compile(
     r"/(posluhy|poslugy|poslugi|posluhi|services?|uslugi|praktyky|practice)(/|$)", re.I
 )
-_CASE = re.compile(r"/(uspishni|keisy|kejsy|keys|cases?|praktyka-sudu|vyhrani)", re.I)
+_CASE = re.compile(r"/(uspishni|uspeshn|keisy|kejsy|keys|cases?|praktyka-sudu|vyhrani)", re.I)
 
 
 def page_kind(url: str) -> str:
@@ -617,3 +617,51 @@ async def sync_site(engine: Engine, cfg: AppConfig, site: str, own: bool = True,
 
 
 KIND_LABEL = {"service": "послуга", "case": "кейс", "page": "стаття"}
+
+
+_CASE_START = re.compile(r"^\s*\d+[.)]\s")
+
+
+def relevant_cases(cases: str, topic: str, limit: int = 3) -> str:
+    """Only the cases that fit ``topic``: the same practice, most shared words first.
+
+    ``cases`` is the Settings text: an intro paragraph, practice headings, numbered cases
+    (one paragraph each). Unnumbered text is kept as it is. Nothing fits → "" (the prompt
+    then relies on the case pages in the internal links).
+    """
+    paras = [p.strip() for p in cases.split("\n\n") if p.strip()]
+    if not any(_CASE_START.match(p) for p in paras):
+        return cases.strip()  # free text: can't split it into cases safely
+    intro = [p for p in paras[:1] if not _CASE_START.match(p) and len(p.split()) > 6]
+    area = practice_area(expand_topic(topic))
+    words = {w for w in tokenize(expand_topic(topic), drop_stopwords=True) if len(w) > 2}
+    scored = []
+    for i, p in enumerate(paras):
+        if not _CASE_START.match(p):
+            continue
+        same = area is not None and practice_area(p) == area
+        shared = len(words & set(tokenize(p, drop_stopwords=True)))
+        if same or shared >= 3:
+            scored.append((same, shared, -i, p))
+    picked = [p for *_, p in sorted(scored, reverse=True)[:limit]]
+    return "\n\n".join(intro + picked) if picked else ""
+
+
+def existing_articles(keyword: str, pages: list[SitePage], min_share: float = 0.75,
+                      limit: int = 3) -> list[Match]:  # fmt: skip
+    """Our articles that already target ``keyword`` (title/H1 has most of its words).
+
+    A new article on the same query would compete with them in Google: better update the old
+    one. Services and cases on the topic aren't competitors (they're linked from the article).
+    """
+    words = _stems(keyword)
+    if not words:
+        return []
+    found = []
+    for p in pages:
+        if page_kind(p.url) != "page" or urlsplit(p.url).path.strip("/") == "":
+            continue
+        share = len(words & _stems(f"{p.title} {p.h1}")) / len(words)
+        if share >= min_share:
+            found.append(Match(p.url, p.title or p.h1, round(share, 2)))
+    return sorted(found, key=lambda m: -m.score)[:limit]

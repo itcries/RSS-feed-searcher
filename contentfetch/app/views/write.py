@@ -7,6 +7,7 @@ import re
 import zlib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
@@ -17,7 +18,7 @@ from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
 from contentfetch.core.keywords import saved_keywords
-from contentfetch.core.sites import sync_site
+from contentfetch.core.sites import existing_articles, page_kind, site_pages, sync_site
 from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
     MODELS,
@@ -39,7 +40,13 @@ from contentfetch.core.write.prompts import (
     build_system_prompt,
     build_user_message,
 )
-from contentfetch.core.write.service import internal_links, more_links, other_topics
+from contentfetch.core.write.service import (
+    cases_for,
+    internal_links,
+    more_links,
+    other_topics,
+    read_our_page,
+)
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
 
 st.title("✍️ Write Article")
@@ -83,7 +90,7 @@ def _new_article(search: Search, sid: int) -> None:
         return
 
     st.subheader("1. Sources")
-    default_n = min(8, cfg.writer.max_sources)
+    default_n = min(5, cfg.writer.max_sources)
     df = pd.DataFrame(
         [
             {
@@ -120,7 +127,11 @@ def _new_article(search: Search, sid: int) -> None:
     if not chosen_ids:
         st.info("Tick at least one article to use as material.")
         return
-    st.caption(f"{len(chosen_ids)} sources selected. 5–8 good articles usually work best.")
+    st.caption(
+        f"{len(chosen_ids)} sources selected. 4–5 of the best usually work best: Claude gets "
+        f"their full text, and the brief analyses all {len(arts)} pages the search found "
+        "(what everyone covers and what is missing)."
+    )
 
     sources = article_sources(engine(), chosen_ids)
     _combine_box(search, sid, chosen_ids)
@@ -145,6 +156,71 @@ def _new_article(search: Search, sid: int) -> None:
         if q.strip() and q.strip().lower() != default_kw.strip().lower()
         and not re.match(r"^(uk|ru|en):", q.strip())
     ]  # fmt: skip
+    # One query = one article: warn when our site or our drafts already cover this keyword.
+    our_pages = site_pages(engine(), own=True)
+    same = existing_articles(default_kw, our_pages)
+    with Session(engine()) as s:
+        same_drafts = [
+            d for d in s.exec(select(Draft).where(col(Draft.search_id) != sid)).all()
+            if d.keyword.strip().lower() == default_kw.strip().lower()
+        ]  # fmt: skip
+    if same:
+        st.warning(
+            f"Our site already has an article on «{default_kw}»: "
+            + ", ".join(f"[{m.title}]({m.url})" for m in same)
+            + ". A second article on the same query would compete with it in Google: better "
+            "choose **🔄 Update our article** below."
+        )
+    if same_drafts:
+        st.info(
+            f"There are already drafts for «{default_kw}» in other searches: "
+            + ", ".join(f"#{d.id} ({d.status})" for d in same_drafts[:5])
+            + " (Drafts page)."
+        )
+    articles = sorted(
+        (
+            pg
+            for pg in our_pages
+            if page_kind(pg.url) == "page"
+            and urlsplit(pg.url).path.strip("/") not in ("", "ru", "en", "uk")
+        ),
+        key=lambda pg: pg.url,
+    )
+    mode = st.radio(
+        "What to write", ["new", "update"], horizontal=True, key=f"write-mode-kind-{sid}",
+        index=1 if same else 0,
+        format_func=lambda m: {"new": "✍️ New article",
+                               "update": "🔄 Update our existing article"}[m],
+    )  # fmt: skip
+    update_url = ""
+    if mode == "update":
+        urls = [m.url for m in same] + [pg.url for pg in articles if pg.url not in
+                                         {m.url for m in same}]  # fmt: skip
+        titles = {pg.url: pg.h1 or pg.title for pg in our_pages}
+        update_url = st.selectbox(
+            "Our article to update", urls, key=f"write-update-url-{sid}",
+            format_func=lambda u: f"{titles.get(u, '')} — {u}",
+            accept_new_options=True,
+            help="Pick a page from your sitemap or paste its URL. Claude gets its current text "
+            "and updates it with the search results and current norms.",
+        ) or ""  # fmt: skip
+    if update_url and get_secrets().gsc_credentials_file and cfg.site.gsc_property:
+        # Queries the page already shows for in Google: keep and strengthen them.
+        ck = f"gsc-page-q-{update_url}"
+        if ck not in st.session_state:
+            from contentfetch.core.gsc import Gsc, GscError
+
+            try:
+                st.session_state[ck] = Gsc(get_secrets().gsc_credentials_file or "",
+                                           cfg.site.gsc_property).page_queries(update_url)  # fmt: skip
+            except GscError as e:
+                st.session_state[ck] = []
+                st.caption(f"Search Console: {e}")
+        page_q = [r for r in st.session_state[ck] if r["impressions"] >= 10][:10]
+        if page_q:
+            st.caption("Queries this page already gets in Google (90 days), added to the SEO "
+                       "keys: " + ", ".join(f"{r['query']} ({r['position']})" for r in page_q))  # fmt: skip
+            suggested = list(dict.fromkeys([*suggested, *(r["query"] for r in page_q)]))
     saved = saved_keywords(engine(), default_kw)
     if saved:
 
@@ -242,7 +318,23 @@ def _new_article(search: Search, sid: int) -> None:
                 except Exception as e:  # the prompt still works with the last index
                     note = f"Sitemap not read ({type(e).__name__}); using the last index."
                 st.session_state[f"sitemap-{sid}"] = note
-        brief = build_brief(keyword or search.primary_keyword, sources)
+        our_text = ""
+        if update_url:
+            with st.spinner("Reading our article…"):
+                try:
+                    _, our_text = asyncio.run(read_our_page(cfg, update_url))
+                except Exception:
+                    our_text = ""
+            if not our_text:
+                st.error(f"Couldn't read {update_url}. Check the address and try again.")
+                return
+        # Full texts: only the chosen pages; the analysis (outline, gaps, questions): every page
+        # the search found. Chosen pages keep their number from the search results.
+        serp = article_sources(engine(), [a.id for a in arts if a.id is not None])
+        by_url = {x.url: x for x in serp}
+        brief = build_brief(
+            keyword or search.primary_keyword, [by_url.get(x.url, x) for x in sources], serp=serp
+        )
         topic_text = (
             f"{keyword} {' '.join(seo_txt.replace(',', ' ').split())} "
             + " ".join(i.heading for i in brief.outline[:10])
@@ -261,15 +353,17 @@ def _new_article(search: Search, sid: int) -> None:
                 add_sources=add_sources, notes=notes, angle=angle, research=research,
                 max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
                 internal_links=links, other_topics=neighbours, more_links=extra_links,
-                site_url=cfg.site.url,
-                company=Company(about=about, strengths=strengths, author=author, cases=cases,
+                site_url=cfg.site.url, update_url=update_url,
+                company=Company(about=about, strengths=strengths, author=author,
+                                cases=cases_for(cases, keyword, seo_keys),
                                 style_sample=style_sample),
                 meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
             )
         )  # fmt: skip
         st.session_state[key] = {
             "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links, "extra_links": extra_links,
-            "system": system, "user": build_user_message(brief, int(per_source)), "neighbours": neighbours,
+            "system": system, "user": build_user_message(brief, int(per_source), our_text, update_url),
+            "neighbours": neighbours, "update_url": update_url,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
             "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
             "max_searches": int(max_searches), "cases": bool(cases.strip()),
@@ -387,6 +481,7 @@ def _new_article(search: Search, sid: int) -> None:
                 cost_usd=result.cost_usd, angle=angle, searches=result.searches,
                 search_queries=result.search_queries, found_pages=result.found_pages,
                 seo_keys=seo_keys, lsi=brief.lsi_phrases,
+                update_of=p.get("update_url", ""), published_url=p.get("update_url", ""),
             ),
             sources,
         )  # fmt: skip
@@ -487,11 +582,13 @@ def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, key
         if len(text.split()) < 50:
             st.warning("Paste Claude's whole answer first.")
             return
+        upd = (st.session_state.get(f"prompt-{sid}") or {}).get("update_url", "")
         draft = save_draft(
             engine(), cfg, search,
             Draft(search_id=sid, keyword=keyword, language=language, template=tpl_name,
                   notes=notes, angle=angle, model="claude.ai (chat)", source_ids=chosen_ids,
-                  markdown=text, cost_usd=0.0, seo_keys=seo_keys, lsi=brief.lsi_phrases),
+                  markdown=text, cost_usd=0.0, seo_keys=seo_keys, lsi=brief.lsi_phrases,
+                  update_of=upd, published_url=upd),
             sources,
         )  # fmt: skip
         o = draft.originality

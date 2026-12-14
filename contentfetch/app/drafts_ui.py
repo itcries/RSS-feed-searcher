@@ -15,6 +15,7 @@ from contentfetch.core.write.brief import build_brief
 from contentfetch.core.write.claude import MODELS, ArticleStream, WriterError, make_client
 from contentfetch.core.write.drafts import article_sources, delete_draft, save_draft
 from contentfetch.core.write.prompts import (
+    build_chat_prompt,
     build_revision_message,
     build_revision_prompt,
     build_translation_prompt,
@@ -90,8 +91,27 @@ def _run_new_version(
     st.caption("Reload the page to see the new version at the top of the list.")
 
 
+def _save_chat_version(d: Draft, search: Search, text: str, comments: str) -> Draft:
+    """Save Claude chat's answer as a new version (no API cost)."""
+    cfg = get_config()
+    return save_draft(
+        engine(), cfg, search,
+        Draft(
+            search_id=d.search_id, keyword=d.keyword, language=d.language, template=d.template,
+            notes=d.notes, angle=d.angle, model="claude chat", source_ids=d.source_ids,
+            markdown=text, revision_of=d.id, comments=comments, seo_keys=d.seo_keys, lsi=d.lsi,
+            plan_item_id=d.plan_item_id,
+        ),
+        article_sources(engine(), d.source_ids),
+    )  # fmt: skip
+
+
 def rewrite_box(d: Draft, search: Search) -> None:
-    """Comments → Claude rewrites the draft → saved as a new version."""
+    """Comments → Claude rewrites the draft → saved as a new version.
+
+    Two ways: the API (automatic, paid per use) or a prompt to paste into Claude chat
+    (your Claude plan) and paste the answer back.
+    """
     assert d.id is not None
     cfg = get_config()
     api_key = get_secrets().get("anthropic")
@@ -105,23 +125,45 @@ def rewrite_box(d: Draft, search: Search) -> None:
         with_sources = st.checkbox(
             "Give Claude the sources again (only if your comments ask for new facts; costs more)"
         )
-        go = st.form_submit_button("✍️ Rewrite with Claude", type="primary", disabled=not api_key)
-    if not go:
-        st.caption("The new version is saved as a separate draft; this one is kept.")
-        return
-    if not comments.strip():
+        b1, b2 = st.columns(2)
+        chat = b1.form_submit_button("📋 Prompt for Claude chat", type="primary",
+                                     help="Uses your Claude plan: no API cost.")  # fmt: skip
+        go = b2.form_submit_button("✍️ Rewrite with Claude API", disabled=not api_key,
+                                   help="Automatic, paid per use.")  # fmt: skip
+    if (chat or go) and not comments.strip():
         st.warning("Write at least one comment.")
         return
-    brief = (
-        build_brief(d.keyword, article_sources(engine(), d.source_ids)) if with_sources else None
-    )
-    _run_new_version(
-        d, search,
-        build_revision_prompt(d.language, cfg.writer.meta, with_sources),
-        build_revision_message(_article_with_meta(d), comments, brief,
-                               cfg.writer.max_words_per_source),
-        comments=comments, info="Claude is rewriting the article. This usually takes 1–2 minutes.",
-    )  # fmt: skip
+    if chat or go:
+        brief = (
+            build_brief(d.keyword, article_sources(engine(), d.source_ids))
+            if with_sources
+            else None
+        )
+        system = build_revision_prompt(d.language, cfg.writer.meta, with_sources)
+        user = build_revision_message(_article_with_meta(d), comments, brief,
+                                      cfg.writer.max_words_per_source)  # fmt: skip
+        if go:
+            _run_new_version(d, search, system, user, comments=comments,
+                             info="Claude is rewriting the article. This usually takes 1–2 minutes.")  # fmt: skip
+            return
+        st.session_state[f"rewrite-chat-{d.id}"] = (build_chat_prompt(system, user), comments)
+    pending = st.session_state.get(f"rewrite-chat-{d.id}")
+    if not pending:
+        st.caption("The new version is saved as a separate draft; this one is kept.")
+        return
+    prompt, comments = pending
+    st.markdown("**1.** Copy the prompt (the copy icon at the top right) and paste it into a new "
+                "Claude chat.")  # fmt: skip
+    st.code(prompt, language="markdown", wrap_lines=True, height=200)
+    with st.form(key=f"rewrite-chat-form-{d.id}"):
+        answer = st.text_area("**2.** Paste Claude's whole answer here", height=200)
+        if st.form_submit_button("💾 Save as a new version", type="primary"):
+            if not answer.strip():
+                st.warning("Paste Claude's answer first.")
+                return
+            new = _save_chat_version(d, search, answer, comments)
+            st.session_state.pop(f"rewrite-chat-{d.id}", None)
+            st.success(f"Saved as version #{new.id}. Reload the page to see it at the top.")
 
 
 def _seo_panel(d: Draft) -> None:
@@ -136,7 +178,8 @@ def _seo_panel(d: Draft) -> None:
                 f"{'✅' if c.ok else '❌'} **{c.name}**" + (f" — {c.detail}" if c.detail else "")
             )
         if failed and st.button("🛠 Fix these with Claude", key=f"seo-fix-{d.id}",
-                                help="Opens «Rewrite with corrections» with the fixes filled in."):  # fmt: skip
+                                help="Opens «Rewrite with corrections» with the fixes filled in: then get a prompt "
+                                "for Claude chat (no API cost) or rewrite with the API."):  # fmt: skip
             st.session_state[f"rewrite-prefill-{d.id}"] = fix_instructions(checks)
             st.session_state[f"rewrite-open-{d.id}"] = True
             st.rerun()
@@ -200,6 +243,45 @@ def _html_with_schema(d: Draft) -> str:
     )
 
 
+def _published_box(d: Draft) -> None:
+    """Page address and date of the published article, and its Search Console numbers."""
+    from datetime import date
+
+    from sqlmodel import Session
+
+    c1, c2, c3 = st.columns([4, 2, 1])
+    url = c1.text_input("Page address on the site", d.published_url or d.update_of,
+                        key=f"pub-url-{d.id}", placeholder="https://moyepravo.com.ua/…")  # fmt: skip
+    when = c2.date_input("Published on", d.published_at or date.today(), key=f"pub-at-{d.id}")
+    if c3.button("💾", key=f"pub-save-{d.id}", help="Save the address and date"):
+        with Session(engine()) as s:
+            row = s.get(Draft, d.id)
+            if row is not None:
+                row.published_url, row.published_at = url.strip(), when
+                s.add(row)
+                s.commit()
+        st.toast("Saved: the article is tracked on the Search Console page")
+        st.rerun()
+    cfg = get_config()
+    key_file = get_secrets().gsc_credentials_file or ""
+    if not (d.published_url and d.published_at and key_file and cfg.site.gsc_property):
+        return
+    if st.button("📶 Search Console numbers", key=f"gsc-{d.id}"):
+        from contentfetch.core.gsc import Gsc, GscError, performance_since
+
+        try:
+            g = Gsc(key_file, cfg.site.gsc_property)
+            t = performance_since(g, d.published_url, d.published_at)
+            qs = g.page_queries(d.published_url, limit=15)
+        except GscError as e:
+            st.error(str(e))
+            return
+        st.markdown(f"Since {d.published_at:%d.%m.%Y}: **{t.clicks}** clicks · "
+                    f"**{t.impressions}** impressions · average position **{t.position or '—'}**")  # fmt: skip
+        if qs:
+            st.dataframe(pd.DataFrame(qs), hide_index=True, width="stretch")
+
+
 def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
     """One draft: meta, checks, originality, preview/edit, actions, downloads."""
     cfg = get_config()
@@ -237,6 +319,8 @@ def render_draft(d: Draft, search: Search, show_search: bool = False) -> None:
             if d.plan_item_id and status in ("reviewed", "published"):
                 plan_status(engine(), d.plan_item_id, status)
             st.rerun()
+        if status == "published" or d.published_url:
+            _published_box(d)
         if d.search_queries or d.found_pages:
             with st.popover("🔎 Research: searches and pages used"):
                 if d.search_queries:

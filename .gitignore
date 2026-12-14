@@ -11,3 +11,6 @@ searxng/uwsgi.ini
 .DS_Store
 .claude/
 deploy/server.env
+
+# Google service-account key (Search Console)
+gsc-key*.json

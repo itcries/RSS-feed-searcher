@@ -372,10 +372,10 @@ def test_ai_search_prompt_and_checks() -> None:
 
     p = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                           add_sources=False))  # fmt: skip
-    assert "## AI-пошук" in p and "40–60" in p and "самодостатні" in p
+    assert "Для AI-пошуку" in p and "40–60" in p and "самодостатні" in p
     off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                             add_sources=False, ai_search=False))  # fmt: skip
-    assert "## AI-пошук" not in off
+    assert "Для AI-пошуку" not in off
     good = ("# Аліменти\n\n## Коротко про головне\n- пункт\n\n"
             "Аліменти на дитину — це обовʼязкові виплати одного з батьків на утримання дитини, "
             "які суд визначає часткою від доходу або твердою сумою станом на дату рішення.\n\n"
@@ -606,3 +606,124 @@ def test_background_difficulty_backs_off_then_saves(engine, monkeypatch) -> None
     with Session(engine) as s:
         rows = s.get(KeywordResearch, rid).keywords
     assert [r["difficulty"] for r in rows] == [40.0, 40.0]
+
+
+def test_brief_analyses_all_found_pages_but_sends_few() -> None:
+    from contentfetch.core.write.brief import Source, build_brief, render_brief
+    from contentfetch.core.write.prompts import build_user_message
+
+    def src(n: int, heads: list[str]) -> Source:
+        return Source(n=n, title=f"T{n}", url=f"https://s{n}.ua/", domain=f"s{n}.ua",
+                      site_name=None, language="uk", published=None, word_count=800,
+                      markdown=f"текст {n}", text=f"текст {n}",
+                      headings=[{"level": 2, "text": h} for h in heads])  # fmt: skip
+
+    serp = [src(i, ["Строки оскарження", "Які документи потрібні"]) for i in range(1, 7)]
+    brief = build_brief("оскарження", serp[:2], serp=serp)
+    md = render_brief(brief)
+    assert "Search results analysed: 6 pages · sent in full: 2" in md
+    msg = build_user_message(brief)
+    assert msg.count("<source ") == 2 and "текст 6" not in msg
+
+
+def test_relevant_cases_per_topic() -> None:
+    from contentfetch.core.sites import relevant_cases
+
+    cases = ("Реальні справи компанії, опубліковані на сайті, без персональних даних.\n\n"
+             "ВІЙСЬКОВІ СПРАВИ\n\n"
+             "1. Оскарження рішення ВЛК. Ми оскаржили висновок ВЛК у суді.\n\n"
+             "2. Штраф ТЦК скасовано через суд.\n\n"
+             "КРЕДИТИ\n\n"
+             "3. Зменшення кредитного боргу через суд, банк погодився.")  # fmt: skip
+    vlk = relevant_cases(cases, "оскарження рішення ВЛК")
+    assert "1. Оскарження" in vlk and "3. Зменшення" not in vlk and vlk.startswith("Реальні")
+    assert "3. Зменшення" in relevant_cases(cases, "борг за кредитом")
+    assert relevant_cases(cases, "курси по крипті") == ""
+
+
+def test_update_mode_prompt_and_message() -> None:
+    from contentfetch.core.write.brief import build_brief
+    from contentfetch.core.write.prompts import (
+        PromptOptions,
+        build_system_prompt,
+        build_user_message,
+    )
+
+    p = build_system_prompt(PromptOptions(language="uk", keyword="ВЛК", template="", words=900,
+                                          add_sources=False, update_url="https://ex.ua/vlk"))  # fmt: skip
+    assert "## Оновлення нашої статті" in p and "https://ex.ua/vlk" in p
+    assert "повну оновлену статтю" in p
+    plain = build_system_prompt(PromptOptions(language="uk", keyword="ВЛК", template="", words=900,
+                                              add_sources=False))  # fmt: skip
+    assert "Оновлення нашої статті" not in plain
+    msg = build_user_message(
+        build_brief("ВЛК", []), 0, "# Стара стаття\n\nТекст.", "https://ex.ua/vlk"
+    )
+    assert '<our_article url="https://ex.ua/vlk">' in msg and msg.rstrip().endswith(
+        "Онови нашу статтю."
+    )
+    assert build_user_message(build_brief("ВЛК", [])).rstrip().endswith("Напиши статтю.")
+
+
+def test_existing_articles_only_articles() -> None:
+    from contentfetch.core.sites import existing_articles
+    from contentfetch.db.models import SitePage
+
+    pages = [
+        SitePage(site="ex.ua", url="https://ex.ua/blog/oskarzhennia-vlk", title="Оскарження рішення ВЛК: інструкція"),
+        SitePage(site="ex.ua", url="https://ex.ua/uspishni-spravy/vlk", title="Кейс: оскарження рішення ВЛК"),
+        SitePage(site="ex.ua", url="https://ex.ua/ru/uspeshnye-dela/vlk", title="Обжалование решения ВЛК"),
+    ]  # fmt: skip
+    found = existing_articles("оскарження рішення ВЛК", pages)
+    assert [m.url for m in found] == ["https://ex.ua/blog/oskarzhennia-vlk"]
+
+
+def test_gsc_queries_and_errors(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import httpx
+    import pytest
+
+    from contentfetch.core import gsc as g
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/sites"):
+            return httpx.Response(200, json={"siteEntry": [{"siteUrl": "sc-domain:ex.ua"}]})
+        if "nope" in str(req.url):
+            return httpx.Response(403, json={"error": {"message": "denied"}})
+        body = __import__("json").loads(req.content)
+        if body["dimensions"] == ["query"]:
+            return httpx.Response(
+                200,
+                json={
+                    "rows": [
+                        {
+                            "keys": ["влк"],
+                            "clicks": 3,
+                            "impressions": 120,
+                            "ctr": 0.025,
+                            "position": 9.44,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"rows": [
+            {"clicks": 7, "impressions": 300, "ctr": 0.023, "position": 11.27}]})  # fmt: skip
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = g.Gsc("key.json", "sc-domain:ex.ua", client=client)
+    c._tok = "t"  # skip signing in
+    assert c.sites() == ["sc-domain:ex.ua"]
+    assert c.page_queries("https://ex.ua/vlk") == [
+        {"query": "влк", "clicks": 3, "impressions": 120, "position": 9.4}
+    ]
+    from datetime import date, timedelta
+
+    t = g.performance_since(c, "https://ex.ua/vlk", date.today() - timedelta(days=30))
+    assert (t.clicks, t.impressions, t.position) == (7, 300, 11.3)
+    bad = g.Gsc("key.json", "sc-domain:nope.ua", client=client)
+    bad._tok = "t"
+    with pytest.raises(g.GscError, match="add the service account"):
+        bad.totals(date.today() - timedelta(days=10), date.today())
+    with pytest.raises(g.GscError, match="not found"):
+        g.Gsc(str(tmp_path / "missing.json"), "sc-domain:ex.ua").sites()
+    with pytest.raises(g.GscError, match="isn't connected"):
+        g.Gsc("", "sc-domain:ex.ua")

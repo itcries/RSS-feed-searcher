@@ -95,7 +95,7 @@ def test_prompt_contains_rules_template_and_sources() -> None:
         not in sys_uk
     )
     assert "мідна турка, дрібний помел" in sys_uk and "семантично близькі" in sys_uk
-    assert "органічно" in sys_uk and "Унікальність" in sys_uk and "«це не X, це Y»" in sys_uk
+    assert "органічно" in sys_uk and "унікальність" in sys_uk and "«це не X, це Y»" in sys_uk
     assert "Meta title" in sys_uk and "Часті питання" in sys_uk
     assert "кейсів компанії не надано" in sys_uk  # never invent "our practice"
     sys_ru = build_system_prompt(
@@ -425,9 +425,9 @@ def test_style_examples_in_prompt() -> None:
                                            add_sources=False))  # fmt: skip
     off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                             add_sources=False, examples=False))  # fmt: skip
-    assert "## Тематика та інтент" in on and "визнач інтент читача" in on
-    assert "однакова\n  кількість колонок" in on and "## Форма" in on
-    assert "Тематика та інтент" not in off
+    assert "визнач інтент" in on and "не переноси шаблони" in on
+    assert "однакова кількість колонок" in on
+    assert "визнач інтент" not in off
     # No topic-specific examples in the general rules.
     for word in ("ВЛК", "ТЦК", "115 КК", "Розкладу хвороб", "аліменти"):
         assert word not in on, word

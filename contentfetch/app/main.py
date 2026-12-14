@@ -35,6 +35,7 @@ nav = st.navigation(
             st.Page(PAGES / "drafts.py", title="Drafts", icon="📝"),
         ],
         "3 · Grow": [
+            st.Page(PAGES / "search_console.py", title="Search Console", icon="📶"),
             st.Page(PAGES / "ranks.py", title="Rank Tracking", icon="📈"),
             st.Page(PAGES / "competitors.py", title="Site & Competitors", icon="🥊"),
         ],
