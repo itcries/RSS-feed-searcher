@@ -13,6 +13,16 @@ TAKEAWAYS = ("коротко про головне", "коротко о глав
 FAQ = ("часті питання", "частые вопросы", "faq", "поширені запитання")
 
 
+# Details that don't belong in meta tags: money, article/paragraph numbers, dates, day counts.
+_META_DETAIL_RE = re.compile(
+    r"\d[\d\s.,]*\s*(?:грн|₴|uah|\$|€|гривен\w*|днів|дні|день|календарн\w*)"
+    r"|(?:ст\.|стат\w*|п\.|пункт\w*|ч\.|частин\w*|№)\s*\d+"
+    r"|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b"
+    r"|судов\w* збір\w*",
+    re.IGNORECASE,
+)
+
+
 @dataclass
 class Check:
     name: str
@@ -99,6 +109,11 @@ def check_draft(
     add(Check("Meta description 120–155 chars", 120 <= len(meta_description) <= 160,
               f"{len(meta_description)} chars" if meta_description else "missing", 1,
               "Напиши Meta description на 120–155 символів: користь для читача і заклик."))  # fmt: skip
+    extra = _META_DETAIL_RE.findall(f"{meta_title} {meta_description}")
+    add(Check("Meta tags without fees, numbers or dates", not extra,
+              ", ".join(dict.fromkeys(e.strip() for e in extra))[:80] if extra else "ok", 1,
+              "Прибери з Meta title і Meta description суми, номери статей, дати й строки — "
+              "лишай тему, користь і заклик."))  # fmt: skip
     if seo_keys:
         used = [k for k in seo_keys if _has_key(md, k, 0.8)]
         add(Check("Extra SEO keys used (exact or diluted)", len(used) >= 0.7 * len(seo_keys),

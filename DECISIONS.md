@@ -182,3 +182,19 @@ Defaults chosen during the build, with the reason for each. Change any of them i
   prompt also lists every other article/case of the same practice from the sitemap and tells
   Claude to pick 1–3 related by meaning; it names the sitemap URL so Claude chat with web access
   can check it. No AI is used by the app itself for this.
+
+## Prompt: keys list, product intro, cases as problem → solution, SERP gap, clean meta tags (2026-12-14)
+- Extra SEO keys get their own numbered section in the prompt ("use every one"), with SEO
+  distribution rules: one key in about half of H2/H3 (a different one each time), keys spread
+  over the start, middle and end, at most two keys per paragraph, a self-check before output.
+  The Write page accepts keys one per line or comma-separated, refreshes the field when new keys
+  are added to the search, and shows the list of keys that went into the prompt.
+- After "Коротко про головне" comes a product intro: the direct answer, then what the article
+  covers and our practice and results in this area (only from company material and cases).
+- Our cases are shown as "client's problem → what we did → result", in the company section and
+  briefly where the article deals with the same problem.
+- A SERP analysis step: the sources are the top of the search; Claude finds what every page
+  has (cover briefly) and what is missing, and builds at least 3 sections on what the reader
+  can't find on Google. With research on, it checks the live Google results first.
+- Meta title/description carry only the topic, benefit and call to action: no fees, fines,
+  article numbers, dates or day counts. The SEO checklist flags such details.

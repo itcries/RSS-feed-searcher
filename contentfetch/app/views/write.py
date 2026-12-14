@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -158,9 +159,12 @@ def _new_article(search: Search, sid: int) -> None:
                                 help="Suggested from the length of the chosen sources.")  # fmt: skip
         keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}")
         seo_txt = st.text_area(
-            "SEO keys (one per line; the main keyword is added automatically)",
-            "\n".join(suggested), key=f"write-seo-{sid}", height=100,
-            help="Extra phrases to use 1–2 times each.",
+            "SEO keys (one per line or comma-separated; the main keyword is added automatically)",
+            "\n".join(suggested),
+            # New keys added to the search refresh the field (the key changes with them).
+            key=f"write-seo-{sid}-{zlib.crc32('|'.join(suggested).encode())}", height=140,
+            help="Each key goes into the prompt as a numbered list; Claude uses every one 1–3 "
+            "times, spread over headings and text.",
         )  # fmt: skip
         with st.expander("🏢 Company, author and our cases (E-E-A-T)"):
             st.caption(
@@ -217,7 +221,7 @@ def _new_article(search: Search, sid: int) -> None:
                 st.session_state[f"sitemap-{sid}"] = note
         brief = build_brief(keyword or search.primary_keyword, sources)
         topic_text = (
-            f"{keyword} {' '.join(seo_txt.splitlines())} "
+            f"{keyword} {' '.join(seo_txt.replace(',', ' ').split())} "
             + " ".join(i.heading for i in brief.outline[:10])
             + " "
             + " ".join(brief.lsi_phrases)
@@ -225,7 +229,7 @@ def _new_article(search: Search, sid: int) -> None:
         links = internal_links(engine(), cfg, topic_text)
         extra_links = more_links(engine(), cfg, topic_text, links)
         neighbours = other_topics(engine(), keyword, topic_text)
-        seo_keys = [k.strip() for k in seo_txt.splitlines() if k.strip()]
+        seo_keys = list(dict.fromkeys(k.strip() for k in re.split(r"[\n,;]", seo_txt) if k.strip()))
         template = next((t.instructions for t in templates if t.name == tpl_name), "")
         system = build_system_prompt(
             PromptOptions(
@@ -276,6 +280,9 @@ def _new_article(search: Search, sid: int) -> None:
         st.markdown(brief_md)
         st.download_button("Download brief (.md)", brief_md, file_name="brief.md",
                            mime="text/markdown", on_click="ignore")  # fmt: skip
+    if seo_keys:
+        with st.expander(f"🔑 SEO keys in the prompt ({len(seo_keys) + 1})"):
+            st.markdown(f"- **{keyword}** (main)\n" + "\n".join(f"- {k}" for k in seo_keys))
     if st.session_state.get(f"sitemap-{sid}"):
         st.caption("🗺 " + st.session_state[f"sitemap-{sid}"])
     if links or p.get("neighbours"):

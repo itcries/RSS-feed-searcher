@@ -426,7 +426,7 @@ def test_exact_match_and_key_rules() -> None:
     p = build_system_prompt(PromptOptions(language="uk", keyword="ключ", template="", words=900,
                                           add_sources=False, seo_keys=["інший ключ"]))  # fmt: skip
     assert "Пряме входження" in p and "Розбавлені входження" in p and "150–250" in p
-    assert "щонайменше одне пряме входження" in p
+    assert "одне пряме входження" in p and "обовʼязково використай кожен" in p
 
 
 @respx.mock
@@ -509,3 +509,35 @@ def test_semantic_links_by_practice_and_synonyms() -> None:
         site_url="https://ex.ua"))  # fmt: skip
     assert "за змістом, а не за збігом слів" in p and "https://ex.ua/sitemap.xml" in p
     assert "Інші сторінки цієї ж практики" in p and "https://ex.ua/blog/raport" in p
+
+
+def test_keys_listed_intro_and_serp_gap() -> None:
+    from contentfetch.core.write.prompts import Company, PromptOptions, build_system_prompt
+
+    p = build_system_prompt(
+        PromptOptions(language="uk", keyword="оскарження ВЛК", template="", words=1500,
+                      add_sources=False, research=True,
+                      seo_keys=["оскарження ВЛК", "стаття 74а", "військовий адвокат"],
+                      company=Company(about="«Моє Право»", cases="Кейс: зняли непридатність"))
+    )  # fmt: skip
+    # every extra key is in its own numbered list (the main keyword is not repeated there)
+    assert "## Додаткові ключі (2)" in p and "1. стаття 74а\n2. військовий адвокат" in p
+    assert "половині H2/H3" in p and "на початку, і в середині, і в кінці" in p
+    assert "продуктовий вступ" in p and "наші заслуги" in p
+    assert "Проблема клієнта → що ми зробили" in p
+    assert "Аналіз видачі (SERP)" in p and "чого не знайде в Google" in p
+    assert "Люди також питають" in p  # with research, Claude checks the live SERP
+
+
+def test_meta_tags_without_extra_details() -> None:
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+    from contentfetch.core.write.seo_check import _META_DETAIL_RE
+
+    p = build_system_prompt(PromptOptions(language="uk", keyword="ВЛК", template="", words=900,
+                                          add_sources=False))  # fmt: skip
+    assert "судовий збір" in p and "Мета-теги — лише суть сторінки" in p
+    bad = "Оскарження ВЛК: судовий збір 1211 грн, строк 10 днів, ст. 74а, від 01.02.2026"
+    assert _META_DETAIL_RE.search(bad)
+    for found in ("судовий збір", "1211 грн", "10 днів", "ст. 74", "01.02.2026"):
+        assert any(found in m for m in _META_DETAIL_RE.findall(bad)), found
+    assert not _META_DETAIL_RE.search("Оскарження рішення ВЛК у 2026 році: як діяти — Моє Право")
