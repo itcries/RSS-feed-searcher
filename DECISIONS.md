@@ -243,3 +243,12 @@ Defaults chosen during the build, with the reason for each. Change any of them i
   impressions, position since publication, grouped by article type / new vs update / research
   ("what works"); pages losing clicks; queries at positions 8–20. Drafts get a published URL
   and date.
+
+## Search Console: sign in with Google (2026-12-14)
+- Search Console refused to add the service account as a user ("Email not found" /
+  "Unspecified error"), so the app can also connect with the user's own Google account:
+  OAuth "Web application" client uploaded in Settings, redirect back to /settings, read-only
+  scope (webmasters.readonly), offline access. Only the refresh token is stored, as an
+  authorized_user file next to the database (0600), path in .env; the OAuth state is checked
+  against a file so the callback works in the new tab Google opens. The service-account way
+  stays as an alternative.

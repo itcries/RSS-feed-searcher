@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
+from secrets import token_urlsafe as secrets_token
 from typing import Any
 
 import pandas as pd
@@ -26,6 +28,14 @@ from contentfetch.config import (
 )
 from contentfetch.core.extract.pdf import pdf_available
 from contentfetch.core.fetch.browser import playwright_available
+from contentfetch.core.gsc import (
+    Gsc,
+    GscError,
+    finish_sign_in,
+    read_client,
+    service_email,
+    sign_in_url,
+)
 from contentfetch.core.rank.embeddings import embeddings_installed
 from contentfetch.core.urls import parse_domain_list
 from contentfetch.core.write.claude import MODELS
@@ -35,6 +45,48 @@ st.caption(f"Saved to `{config_path()}`. API keys are saved only to `{ENV_PATH}`
 
 cfg = load_config()  # fresh copy to edit
 secrets = get_secrets()
+
+
+def _redirect_uri() -> str:
+    """This Settings page's address, as Google must send the user back to it."""
+    h = st.context.headers
+    host = h.get("X-Forwarded-Host") or h.get("Host") or "localhost:8501"
+    proto = h.get("X-Forwarded-Proto") or (
+        "http" if host.startswith(("localhost", "127.")) else "https"
+    )
+    return f"{proto}://{host}/settings"
+
+
+# Coming back from Google's sign-in page: ?code=…&state=…
+_qp = st.query_params
+if "code" in _qp and "state" in _qp:
+    _state_file = cfg.db_path.parent / "gsc-oauth-state"
+    _expected = _state_file.read_text() if _state_file.exists() else ""
+    _code, _st = _qp["code"], _qp["state"]
+    st.query_params.clear()
+    if not _expected or _st != _expected or not secrets.gsc_oauth_client_file:
+        st.error("This sign-in link is outdated. Press 🔐 Sign in with Google again.")
+    else:
+        _state_file.unlink(missing_ok=True)
+        try:
+            _dest = cfg.db_path.parent / "gsc-token.json"
+            finish_sign_in(
+                read_client(secrets.gsc_oauth_client_file), _code, _redirect_uri(), _dest
+            )
+        except GscError as e:
+            st.error(str(e))
+        else:
+            write_env_key("gsc_credentials_file", str(_dest))
+            secrets = get_secrets()
+            try:
+                st.session_state["gsc-sites"] = Gsc(str(_dest), "-").sites()
+            except GscError:
+                pass
+            st.success("Signed in to Search Console. Open **Website & competitors**, pick your "
+                       "property and press **💾 Save settings**.")  # fmt: skip
+elif "error" in _qp:
+    st.error(f"Google sign-in was cancelled ({_qp['error']}).")
+    st.query_params.clear()
 
 tabs = st.tabs(
     [
@@ -425,41 +477,80 @@ with tabs[7]:
 
     st.markdown("**Google Search Console** (free: real clicks, impressions, positions, queries)")
     gsc_file = secrets.gsc_credentials_file or ""
-    with st.expander("How to connect (about 10 minutes, once)", expanded=not gsc_file):
+    data_dir = cfg.db_path.parent
+    redirect = _redirect_uri()
+    signed_in = bool(gsc_file) and Path(gsc_file).name == "gsc-token.json"
+    with st.expander("How to connect: sign in with Google (about 10 minutes, once)",
+                     expanded=not gsc_file):  # fmt: skip
         st.markdown(
-            "1. Open [Google Cloud Console](https://console.cloud.google.com/) with the Google "
-            "account that has your Search Console, and create a project (any name).\n"
-            "2. In **APIs & Services → Library**, find **Google Search Console API** and press "
-            "**Enable**.\n"
-            "3. In **IAM & Admin → Service accounts**, create a service account (no roles needed), "
-            "open it → **Keys → Add key → Create new key → JSON**. A .json file downloads.\n"
-            "4. Upload that file below. The app shows the service account's e-mail.\n"
-            "5. In [Search Console](https://search.google.com/search-console) → your site → "
-            "**Settings → Users and permissions → Add user**: paste that e-mail, permission "
-            "**Restricted** (read-only is enough).\n"
-            "6. Press **Check connection**, pick your property and **💾 Save settings**."
+            "In [Google Cloud Console](https://console.cloud.google.com/), project with the "
+            "**Google Search Console API** enabled:\n"
+            "1. **APIs & Services → OAuth consent screen** (Google Auth Platform): **Get started**. "
+            "App name: ContentFetch, your e-mail; Audience: **External**; finish.\n"
+            "2. **Audience**: under Test users press **Add users** and add your Google e-mail "
+            "(the one with access to Search Console). Then press **Publish app** → Confirm, so "
+            "the sign-in doesn't expire every 7 days (no review is needed for your own use).\n"
+            "3. **Clients** (or Credentials) → **Create client** → type **Web application**. "
+            "Under **Authorised redirect URIs** add exactly:"
         )
-    up = st.file_uploader("Service account key (.json)", type=["json"], key="gsc-key")
-    if up is not None and st.button("Save the key file"):
-        import json as _json
-
+        st.code(redirect, language=None)
+        st.markdown(
+            "4. **Create**, then download the JSON (⬇ next to the client) and upload it below.\n"
+            "5. Press **🔐 Sign in with Google**, choose your account, allow read-only access. "
+            "Google may say the app isn't verified: **Advanced → Go to ContentFetch** (it's "
+            "your own app).\n"
+            "6. Back here: pick your property and **💾 Save settings**."
+        )
+    up = st.file_uploader("OAuth client (.json)", type=["json"], key="gsc-oauth-client")
+    if up is not None and st.button("Save the client file"):
+        dest = data_dir / "gsc-oauth-client.json"
+        dest.write_bytes(up.getvalue())
+        dest.chmod(0o600)
         try:
-            data = _json.loads(up.getvalue())
-            assert data.get("type") == "service_account" and data.get("client_email")
-        except Exception:
-            st.error("This isn't a service account key file.")
+            read_client(str(dest))
+        except GscError as e:
+            dest.unlink()
+            st.error(str(e))
         else:
-            dest = cfg.db_path.parent / "gsc-key.json"
-            dest.write_bytes(up.getvalue())
-            dest.chmod(0o600)
-            write_env_key("gsc_credentials_file", str(dest))
-            st.toast("Key saved")
+            write_env_key("gsc_oauth_client_file", str(dest))
+            st.toast("Client saved")
             st.rerun()
-    if gsc_file:
-        from contentfetch.core.gsc import Gsc, GscError, service_email
+    if secrets.gsc_oauth_client_file:
+        try:
+            client = read_client(secrets.gsc_oauth_client_file)
+        except GscError as e:
+            st.error(str(e))
+        else:
+            state = secrets_token()
+            (data_dir / "gsc-oauth-state").write_text(state)
+            st.link_button("🔐 Sign in with Google" + (" again" if signed_in else ""),
+                           sign_in_url(client, redirect, state),
+                           type="secondary" if signed_in else "primary")  # fmt: skip
+            st.caption("Opens Google in a new tab; after you allow access it comes back to "
+                       "Settings there.")  # fmt: skip
+    with st.expander("Other way: service account key"):
+        st.caption("If Search Console accepts the service account's e-mail as a user.")
+        key_up = st.file_uploader("Service account key (.json)", type=["json"], key="gsc-key")
+        if key_up is not None and st.button("Save the key file"):
+            import json as _json
 
-        st.caption(f"Key: `{gsc_file}` · add this e-mail in Search Console: "
-                   f"`{service_email(gsc_file) or '?'}`")  # fmt: skip
+            try:
+                data = _json.loads(key_up.getvalue())
+                assert data.get("type") == "service_account" and data.get("client_email")
+            except Exception:
+                st.error("This isn't a service account key file.")
+            else:
+                dest = data_dir / "gsc-key.json"
+                dest.write_bytes(key_up.getvalue())
+                dest.chmod(0o600)
+                write_env_key("gsc_credentials_file", str(dest))
+                st.toast("Key saved")
+                st.rerun()
+        if gsc_file and not signed_in:
+            st.caption(f"Add this e-mail in Search Console: `{service_email(gsc_file) or '?'}`")
+    if gsc_file:
+        st.caption("Connected with " + ("your Google sign-in" if signed_in else "a service account")
+                   + f" · `{gsc_file}`")  # fmt: skip
         if st.button("Check connection"):
             try:
                 st.session_state["gsc-sites"] = Gsc(gsc_file, "-").sites()
@@ -467,8 +558,7 @@ with tabs[7]:
                 st.error(str(e))
         found = st.session_state.get("gsc-sites")
         if found is not None and not found:
-            st.warning("Connected, but no properties yet: add the e-mail above as a user in "
-                       "Search Console and check again (it can take a minute).")  # fmt: skip
+            st.warning("Connected, but this account sees no Search Console properties.")
         options = list(
             dict.fromkeys([*(found or []), *([site.gsc_property] if site.gsc_property else [])])
         )

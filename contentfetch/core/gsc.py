@@ -34,14 +34,22 @@ class Totals:
 
 
 def _token(credentials_file: str) -> str:
+    """Access token from a service-account key or a saved Google sign-in (authorized_user)."""
+    import json
+
     path = Path(credentials_file).expanduser()
     if not path.is_file():
         raise GscError(f"Key file not found: {path}")
     try:
         from google.auth.transport.requests import Request
+        from google.oauth2 import credentials as user_creds
         from google.oauth2 import service_account
 
-        creds = service_account.Credentials.from_service_account_file(str(path), scopes=[SCOPE])
+        kind = json.loads(path.read_text()).get("type")
+        if kind == "authorized_user":
+            creds: Any = user_creds.Credentials.from_authorized_user_file(str(path), [SCOPE])
+        else:
+            creds = service_account.Credentials.from_service_account_file(str(path), scopes=[SCOPE])
         creds.refresh(Request())
     except Exception as e:  # don't echo the key or its contents
         raise GscError(f"Couldn't sign in with the key file ({type(e).__name__}).") from None
@@ -153,3 +161,62 @@ def performance_since(g: Gsc, page: str, published: date) -> Totals:
     if end < published:
         return Totals()
     return g.totals(published, end, page=page)
+
+
+# --------------------------------------------------------------------------- Google sign-in
+# For when Search Console won't accept the service account: the user signs in with their own
+# Google account once and allows read-only access. Only the refresh token is kept (in a file
+# with access for the user only, path in .env); the password never passes through the app.
+
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+def read_client(client_file: str) -> dict[str, str]:
+    """client_id / client_secret from the OAuth client JSON downloaded from Google Cloud."""
+    import json
+
+    try:
+        data = json.loads(Path(client_file).expanduser().read_text())
+    except Exception:
+        raise GscError("Couldn't read the OAuth client file.") from None
+    c = data.get("web") or data.get("installed") or {}
+    if not c.get("client_id") or not c.get("client_secret"):
+        raise GscError("This isn't an OAuth client file (Credentials → OAuth client ID → JSON).")
+    return {"client_id": c["client_id"], "client_secret": c["client_secret"]}
+
+
+def sign_in_url(client: dict[str, str], redirect_uri: str, state: str) -> str:
+    from urllib.parse import urlencode
+
+    return AUTH_URL + "?" + urlencode({
+        "client_id": client["client_id"], "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": SCOPE, "access_type": "offline",
+        "prompt": "consent", "state": state, "include_granted_scopes": "true",
+    })  # fmt: skip
+
+
+def finish_sign_in(client: dict[str, str], code: str, redirect_uri: str, dest: Path,
+                   http: httpx.Client | None = None) -> None:  # fmt: skip
+    """Exchange the code from Google's redirect for a refresh token and save it to ``dest``."""
+    import json
+
+    http = http or httpx.Client(timeout=30)
+    r = http.post(TOKEN_URL, data={
+        "code": code, "client_id": client["client_id"], "client_secret": client["client_secret"],
+        "redirect_uri": redirect_uri, "grant_type": "authorization_code",
+    })  # fmt: skip
+    if r.status_code != 200:
+        try:
+            msg = r.json().get("error_description") or r.json().get("error") or ""
+        except ValueError:
+            msg = ""
+        raise GscError(f"Google sign-in failed: {msg[:200]}")
+    refresh = r.json().get("refresh_token")
+    if not refresh:
+        raise GscError("Google didn't return a long-term token. Sign in again.")
+    dest.write_text(json.dumps({
+        "type": "authorized_user", "client_id": client["client_id"],
+        "client_secret": client["client_secret"], "refresh_token": refresh,
+    }))  # fmt: skip
+    dest.chmod(0o600)

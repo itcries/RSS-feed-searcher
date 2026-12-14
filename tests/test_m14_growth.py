@@ -727,3 +727,42 @@ def test_gsc_queries_and_errors(tmp_path) -> None:  # type: ignore[no-untyped-de
         g.Gsc(str(tmp_path / "missing.json"), "sc-domain:ex.ua").sites()
     with pytest.raises(g.GscError, match="isn't connected"):
         g.Gsc("", "sc-domain:ex.ua")
+
+
+def test_gsc_google_sign_in(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    import httpx
+    import pytest
+
+    from contentfetch.core import gsc as g
+
+    cf = tmp_path / "client.json"
+    cf.write_text(json.dumps({"web": {"client_id": "cid", "client_secret": "sec"}}))
+    client = g.read_client(str(cf))
+    url = g.sign_in_url(client, "http://localhost:8501/settings", "st8")
+    q = parse_qs(urlsplit(url).query)
+    assert q["scope"] == [g.SCOPE] and q["access_type"] == ["offline"] and q["state"] == ["st8"]
+
+    def ok(req: httpx.Request) -> httpx.Response:
+        assert b"code=abc" in req.content and b"client_secret=sec" in req.content
+        return httpx.Response(200, json={"access_token": "a", "refresh_token": "r1"})
+
+    dest = tmp_path / "gsc-token.json"
+    g.finish_sign_in(client, "abc", "http://localhost:8501/settings", dest,
+                     http=httpx.Client(transport=httpx.MockTransport(ok)))  # fmt: skip
+    saved = json.loads(dest.read_text())
+    assert saved == {"type": "authorized_user", "client_id": "cid", "client_secret": "sec",
+                     "refresh_token": "r1"}  # fmt: skip
+    assert oct(dest.stat().st_mode)[-3:] == "600"
+
+    def bad(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "invalid_grant", "error_description": "Bad code"})
+
+    with pytest.raises(g.GscError, match="Bad code"):
+        g.finish_sign_in(client, "x", "http://localhost:8501/settings", dest,
+                         http=httpx.Client(transport=httpx.MockTransport(bad)))  # fmt: skip
+    (tmp_path / "sa.json").write_text("{}")
+    with pytest.raises(g.GscError, match="isn't an OAuth client"):
+        g.read_client(str(tmp_path / "sa.json"))

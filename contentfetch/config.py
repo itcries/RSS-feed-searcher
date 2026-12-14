@@ -298,6 +298,8 @@ class Secrets(BaseSettings):
     anthropic_api_key: SecretStr | None = None  # Claude writer (Write page)
     # Path to the Google service-account JSON key with read access to Search Console.
     gsc_credentials_file: str | None = None
+    # OAuth client JSON (Google Cloud → Credentials) for "Sign in with Google" to Search Console.
+    gsc_oauth_client_file: str | None = None
 
     def get(self, provider: str) -> str | None:
         """Return the key for ``provider`` or ``None`` if not configured."""
