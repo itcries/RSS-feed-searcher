@@ -570,3 +570,39 @@ def test_apply_difficulty_results() -> None:
                                Difficulty("b", 0.0, "unknown", 0, 0, 0, error="blocked")])  # fmt: skip
     assert out[0]["difficulty"] == 40.0 and out[0]["opportunity"] == 30.0
     assert "difficulty" not in out[1]  # a failed check leaves the row unchecked
+
+
+def test_background_difficulty_backs_off_then_saves(engine, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import time
+
+    from sqlmodel import Session
+
+    from contentfetch.core import difficulty as dif
+    from contentfetch.db.models import KeywordResearch
+
+    with Session(engine) as s:
+        run = KeywordResearch(keywords=[{"keyword": "a", "popularity": 50},
+                                        {"keyword": "b", "popularity": 10}])  # fmt: skip
+        s.add(run)
+        s.commit()
+        rid = run.id
+    calls = {"n": 0}
+
+    async def fake_check(part, base_url):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:  # first try: rate-limited
+            return [dif.Difficulty(k, 0, "unknown", 0, 0, 0, error="rate") for k, _ in part]
+        return [dif.Difficulty(k, 40.0, "medium", 0.5, 0.2, 10) for k, _ in part]
+
+    monkeypatch.setattr(dif, "check", fake_check)
+    assert dif.start_background(engine, rid, [("a", "uk"), ("b", "uk")], "http://x",
+                                backoff=(0.01,))  # fmt: skip
+    for _ in range(200):
+        if not dif.background_status(rid)["running"]:
+            break
+        time.sleep(0.02)
+    st = dif.background_status(rid)
+    assert st["done"] == 2 and not st["error"] and calls["n"] == 2
+    with Session(engine) as s:
+        rows = s.get(KeywordResearch, rid).keywords
+    assert [r["difficulty"] for r in rows] == [40.0, 40.0]

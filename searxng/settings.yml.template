@@ -16,3 +16,15 @@ search:
   formats:
     - html
     - json                # required: ContentFetch uses the JSON API
+
+# More engines: results closer to what Google shows, and the load is spread so one engine's
+# rate limit or CAPTCHA doesn't stop searches and difficulty checks. (Never yandex.)
+engines:
+  - name: google
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: yahoo
+    disabled: false

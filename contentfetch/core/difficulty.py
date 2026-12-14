@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -210,9 +211,26 @@ def apply_results(rows: list[dict[str, Any]], results: list[Difficulty]) -> list
     return out
 
 
+# One check at a time for the whole app: parallel runs make search engines block us sooner.
+_one_at_a_time = threading.Lock()
+BACKOFF = (30.0, 90.0, 180.0)  # seconds to wait when the search engines rate-limit us
+RETRY_AFTER = 120.0  # the page restarts an interrupted check after this many seconds
+
+
+def should_restart(run_id: int) -> bool:
+    """True when an earlier check of this run stopped (e.g. rate limit) long enough ago."""
+    st = background_status(run_id)
+    return bool(st and not st["running"] and st["error"] and st["error"] != "no results"
+                and time.monotonic() - st.get("finished", 0.0) >= RETRY_AFTER)  # fmt: skip
+
+
 def start_background(engine: Any, run_id: int, keywords: list[tuple[str, str]], base_url: str,
-                     chunk: int = 10) -> bool:  # fmt: skip
-    """Check ``[(keyword, language)]`` in a background thread. False if one is running."""
+                     chunk: int = 10, backoff: tuple[float, ...] = BACKOFF) -> bool:  # fmt: skip
+    """Check ``[(keyword, language)]`` in a background thread. False if one is running.
+
+    When a whole chunk fails (the engines rate-limit us) it waits and retries the chunk,
+    longer each time; after the last wait it stops, and the page restarts it later.
+    """
     from sqlmodel import Session
 
     from contentfetch.db.models import KeywordResearch
@@ -220,36 +238,58 @@ def start_background(engine: Any, run_id: int, keywords: list[tuple[str, str]], 
     with _bg_lock:
         if _bg.get(run_id, {}).get("running") or not keywords:
             return False
-        _bg[run_id] = {"done": 0, "total": len(keywords), "running": True, "error": ""}
+        _bg[run_id] = {"done": 0, "total": len(keywords), "running": True, "error": "",
+                       "waiting": "", "finished": 0.0}  # fmt: skip
+
+    def status(**kw: Any) -> None:
+        with _bg_lock:
+            _bg[run_id].update(kw)
+
+    def save(results: list[Difficulty]) -> bool:
+        with Session(engine) as s:
+            run = s.get(KeywordResearch, run_id)
+            if run is None:
+                return False
+            run.keywords = apply_results(list(run.keywords), results)
+            s.add(run)
+            s.commit()
+        return True
 
     def work() -> None:
-        failed_in_row = 0
         try:
-            for i in range(0, len(keywords), chunk):
-                part = keywords[i : i + chunk]
-                results = asyncio.run(check(part, base_url))
-                with Session(engine) as s:
-                    run = s.get(KeywordResearch, run_id)
-                    if run is None:
-                        return
-                    run.keywords = apply_results(list(run.keywords), results)
-                    s.add(run)
-                    s.commit()
-                errors = [d.error for d in results if d.error]
-                with _bg_lock:
-                    _bg[run_id]["done"] += len(part)
-                    if errors:
-                        _bg[run_id]["error"] = errors[0]
-                # Two chunks in a row with nothing found: search engines are blocking us.
-                failed_in_row = failed_in_row + 1 if len(errors) == len(part) else 0
-                if failed_in_row >= 2:
-                    return
+            if not _one_at_a_time.acquire(blocking=False):
+                status(waiting="another check is running")
+                _one_at_a_time.acquire()
+            status(waiting="", error="")
+            try:
+                for i in range(0, len(keywords), chunk):
+                    part = keywords[i : i + chunk]
+                    for wait in (*backoff, None):
+                        results = asyncio.run(check(part, base_url))
+                        if not save(results):
+                            return
+                        failed = [(d.keyword, lang) for d, (_, lang) in zip(results, part,
+                                                                           strict=True) if d.error]  # fmt: skip
+                        if len(failed) < len(part):  # at least some worked: go on
+                            if failed:
+                                status(error=next(d.error for d in results if d.error))
+                            break
+                        if wait is None:  # still blocked after the last wait: stop for now
+                            status(error=next(d.error for d in results if d.error))
+                            return
+                        status(
+                            waiting=f"search engines are rate-limiting; retrying in {wait:.0f} s"
+                        )
+                        time.sleep(wait)
+                        status(waiting="")
+                        part = failed
+                    status(done=_bg[run_id]["done"] + len(keywords[i : i + chunk]))
+            finally:
+                _one_at_a_time.release()
         except Exception as e:  # never let a background error break the page
-            with _bg_lock:
-                _bg[run_id]["error"] = type(e).__name__
+            status(error=type(e).__name__)
         finally:
-            with _bg_lock:
-                _bg[run_id]["running"] = False
+            status(running=False, waiting="", finished=time.monotonic())
 
     threading.Thread(target=work, name=f"difficulty-{run_id}", daemon=True).start()
     return True

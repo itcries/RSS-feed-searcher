@@ -210,3 +210,14 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - Write page: a picker with keywords saved by Keyword Research (closest to the main keyword
   first, with popularity and difficulty) adds them to the SEO keys field, keeping what was
   already typed, so they go into the prompt.
+
+## Difficulty checks survive rate limits; more SearXNG engines (2026-12-14)
+- SearXNG had only DuckDuckGo and Google CSE for web results; both hit CAPTCHA / "too many
+  requests" after ~20 queries, so background difficulty checks stopped and a research could
+  stay at "Difficulty checked 0". Google, Bing, Brave and Yahoo are now on (never yandex) in
+  searxng/settings.yml and the template used by setup and the server. Google itself answers
+  "access denied" from this IP; the others work, ~35–40 results per query.
+- A rate-limited chunk now waits and retries (30 s, 90 s, 180 s) instead of stopping; only one
+  check runs at a time across the app; a check stopped by a rate limit or network error is
+  started again ~2 minutes later while the Keyword Research page is open. Keywords with no
+  search results at all are not retried.

@@ -13,7 +13,11 @@ from sqlmodel import Session, col, select
 from contentfetch.app.state import engine
 from contentfetch.app.ui import page_header, searxng_warning
 from contentfetch.config import get_config
-from contentfetch.core.difficulty import background_status, start_background
+from contentfetch.core.difficulty import (
+    background_status,
+    should_restart,
+    start_background,
+)
 from contentfetch.core.jobs.queue import enqueue
 from contentfetch.core.keywords import (
     INTENT_LABELS,
@@ -164,34 +168,43 @@ view = df[mask].sort_values(sort_by, ascending=sort_by == "difficulty", na_posit
 view_rows = [r for r in rows if r["keyword"] in set(view["keyword"])]
 clusters = cluster_table(view_rows)
 
+
 # Difficulty fills in by itself: the most popular unchecked keywords are checked in the
-# background as soon as the research is opened (once per run while the app is running).
-if background_status(run.id) is None:
-    _todo = [
+# background as soon as the research is opened. A check stopped by a rate limit is started
+# again a couple of minutes later, while the page is open.
+def _auto_difficulty() -> None:
+    bg = background_status(run.id)
+    if bg is not None and not should_restart(run.id):
+        return
+    with Session(engine()) as s3:
+        fresh = s3.get(KeywordResearch, run.id)
+        current = [dict(r) for r in (fresh.keywords if fresh else [])]
+    on_site = {r["keyword"]: r.get("on_our_site") or r.get("variant_of") for r in rows}
+    todo = [
         (r["keyword"], r.get("language") or "uk")
         # Keywords the table shows by default (not word-order variants, not already on our
         # site) first, most popular first.
-        for r in sorted(
-            rows,
-            key=lambda r: (
-                bool(r.get("variant_of") or r.get("on_our_site")),
-                -(r.get("popularity") or 0),
-            ),
-        )
+        for r in sorted(current, key=lambda r: (bool(on_site.get(r["keyword"])),
+                                                -(r.get("popularity") or 0)))
         if r.get("difficulty") is None
-    ][:AUTO_DIFFICULTY_CHECKS]
-    start_background(engine(), run.id, _todo, cfg.search.searxng_url)
+    ][:AUTO_DIFFICULTY_CHECKS]  # fmt: skip
+    start_background(engine(), run.id, todo, cfg.search.searxng_url)
+
+
+_auto_difficulty()
 
 
 @st.fragment(run_every=3)
 def _difficulty_progress() -> None:
+    _auto_difficulty()
     bg = background_status(run.id)
     if not bg:
         return
     if bg["running"]:
         st.progress(bg["done"] / max(bg["total"], 1),
                     text=f"📊 Checking difficulty in the background… {bg['done']}/{bg['total']} "
-                    "(the table updates by itself)")  # fmt: skip
+                    + (f"— {bg['waiting']}" if bg.get("waiting") else
+                       "(the table updates by itself)"))  # fmt: skip
         if bg["done"] and bg["done"] != st.session_state.get(f"kwbg-{run.id}"):
             st.session_state[f"kwbg-{run.id}"] = bg["done"]
             st.rerun(scope="app")
@@ -199,8 +212,10 @@ def _difficulty_progress() -> None:
         st.session_state[f"kwbg-{run.id}"] = "done"
         st.rerun(scope="app")
     elif bg["error"]:
-        st.caption(f"⚠️ Some keywords couldn't be checked ({bg['error']}). Press "
-                   "**📊 Check difficulty** later to retry them.")  # fmt: skip
+        st.caption(f"⚠️ Some keywords couldn't be checked ({bg['error']}). "
+                   + ("Nothing was found for them in search." if bg["error"] == "no results" else
+                      "The check starts again by itself in about 2 minutes while this page is "
+                      "open, or press **📊 Check difficulty**."))  # fmt: skip
 
 
 _difficulty_progress()
