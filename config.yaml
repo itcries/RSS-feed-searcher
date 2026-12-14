@@ -313,6 +313,7 @@ writer:
   meta: true
   faq: true
   examples: true
+  ai_search: true
 site:
   url: https://moyepravo.com.ua
   max_pages: 200
@@ -322,6 +323,7 @@ site:
   freshness_auto: false
   freshness_days: 30
   batch_cost_limit: 3.0
+  gsc_property: sc-domain:moyepravo.com.ua
 query_templates:
   uk:
   - '{kw}'
