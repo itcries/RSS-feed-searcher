@@ -13,6 +13,20 @@ TAKEAWAYS = ("коротко про головне", "коротко о глав
 FAQ = ("часті питання", "частые вопросы", "faq", "поширені запитання")
 
 
+def _takeaways_text(md: str) -> str | None:
+    """Text of the «Коротко про головне» block (up to the next heading), or None."""
+    lines = md.splitlines()
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("#") and any(t in line.lower() for t in TAKEAWAYS):
+            out = []
+            for nxt in lines[i + 1 :]:
+                if nxt.lstrip().startswith("#"):
+                    break
+                out.append(nxt)
+            return "\n".join(out).strip()
+    return None
+
+
 # Details that don't belong in meta tags: money, article/paragraph numbers, dates, day counts.
 _META_DETAIL_RE = re.compile(
     r"\d[\d\s.,]*\s*(?:грн|₴|uah|\$|€|гривен\w*|днів|дні|день|календарн\w*)"
@@ -91,6 +105,13 @@ def check_draft(
     low = md.lower()
     add(Check("«Коротко про головне» block", any(t in low for t in TAKEAWAYS), "", 2,
               "Додай одразу після H1 блок «Коротко про головне» з 3–5 пунктами."))  # fmt: skip
+    tk = _takeaways_text(md)
+    if tk is not None:
+        tk_words = len(tk.split())
+        add(Check("«Коротко про головне» is short (≤ 70 words)", tk_words <= 70,
+                  f"{tk_words} words", 1,
+                  "Скороти «Коротко про головне»: 3–4 пункти по одному реченню до 15 слів, "
+                  "без пояснень; деталі перенеси в розділи."))  # fmt: skip
     add(Check("FAQ block", any(t in low for t in FAQ), "", 1,
               "Додай наприкінці блок «Часті питання» з 3–5 питаннями й короткими відповідями."))  # fmt: skip
     if company:

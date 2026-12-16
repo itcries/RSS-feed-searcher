@@ -263,3 +263,6 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - Picked queries go into the prompt as «Як нас уже шукають у Google» (impressions · position):
   answer each where natural, not mandatory keys; ones already among the SEO keys are skipped.
 - Everything happens while building the prompt, so it works the same in Claude chat mode.
+
+## «Коротко про головне»: коротко, наша практика, заклик (2026-12-16)
+Блок виходив громіздким (5 пунктів по 40+ слів). Тепер у промпті: 3–4 пункти, одне речення до 15 слів, увесь блок до 60 слів, без пояснень і номерів пунктів. Якщо є опис компанії, передостанній пункт — наша практика з 1 результатом із кейсів, останній — коли діяти зараз і що ми зробимо. Вступ бере інший результат, щоб не повторюватися. SEO-перевірка позначає блок понад 70 слів.
