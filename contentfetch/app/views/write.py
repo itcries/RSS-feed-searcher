@@ -122,8 +122,9 @@ def _gsc_help(
             "Console (від 10 показів, до 10 запитів) додаються в SEO-ключі, щоб оновлена стаття "
             "не втратила позиції, які вже має.\n\n"
             "**Не потрапляє в промпт:** кліки, CTR і загальна статистика — вони на сторінці "
-            "Search Console. Дані кешуються на 1 годину. Підбір іде за ключем цього пошуку "
-            f"(«{keyword}»), а не за полем «Main keyword»."
+            "Search Console. Дані кешуються на 1 годину. Підбір іде за полем «Main keyword» "
+            f"(зараз «{keyword}»): після зміни ключа натисніть «✅ Create the prompt», і список "
+            "запитів оновиться під новий ключ."
         )
 
 
@@ -236,10 +237,12 @@ def _new_article(search: Search, sid: int) -> None:
     gsc_rows = _gsc_rows(get_secrets().gsc_credentials_file or "", cfg.site.gsc_property)
     ranking = None
     gsc_found: list[dict[str, Any]] = []
+    # Follows the «Main keyword» field (saved when the form is submitted), else the search's.
+    gsc_kw = (st.session_state.get(f"write-kw-{sid}") or default_kw).strip() or default_kw
     if gsc_rows:
-        ranking = ranking_page(default_kw, gsc_rows, skip=(cfg.site.url,))
-        gsc_found = prompt_queries(default_kw, gsc_rows, limit=15)
-    _gsc_help(cfg, gsc_rows, gsc_found, ranking, default_kw)
+        ranking = ranking_page(gsc_kw, gsc_rows, skip=(cfg.site.url,))
+        gsc_found = prompt_queries(gsc_kw, gsc_rows, limit=15)
+    _gsc_help(cfg, gsc_rows, gsc_found, ranking, gsc_kw)
     if ranking and ranking["page"].rstrip("/") not in {m.url.rstrip("/") for m in same}:
         st.info(
             f"Google already shows our page [{ranking['page']}]({ranking['page']}) for this topic: "
@@ -295,7 +298,7 @@ def _new_article(search: Search, sid: int) -> None:
     if gsc_found:
         gsc_pick = st.multiselect(
             "🔎 Search Console: queries we already show for, for the prompt",
-            list(gsc_by_q), default=list(gsc_by_q)[:8], key=f"write-gsc-q-{sid}-{default_kw}",
+            list(gsc_by_q), default=list(gsc_by_q)[:8], key=f"write-gsc-q-{sid}-{gsc_kw}",
             format_func=lambda q: f"{q} · {gsc_by_q[q]['impressions']} показів · "
             f"позиція {gsc_by_q[q]['position']:g}",
             help="Real phrasings people used to find our site (90 days). They go into the prompt "
