@@ -414,7 +414,7 @@ def test_chat_prompt_combines_rules_and_material() -> None:
     system = build_system_prompt(PromptOptions(language="uk", keyword="кава", template="",
                                                words=900, add_sources=False))  # fmt: skip
     p = build_chat_prompt(system, build_user_message(brief, 100))
-    assert p.startswith("Нижче — інструкції") and "<instructions>" in p and "</instructions>" in p
+    assert p.startswith("Нижче — матеріали") and "<instructions>" in p and "</instructions>" in p
     assert (
         "«Коротко про головне»" in p and "<source " in p and p.rstrip().endswith("Напиши статтю.")
     )

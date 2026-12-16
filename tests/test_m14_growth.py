@@ -372,7 +372,7 @@ def test_ai_search_prompt_and_checks() -> None:
 
     p = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                           add_sources=False))  # fmt: skip
-    assert "Для AI-пошуку" in p and "40–60" in p and "самодостатні" in p
+    assert "Відповіді-кластери" in p and "40–60" in p and "самодостатнє" in p
     off = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=900,
                                             add_sources=False, ai_search=False))  # fmt: skip
     assert "Для AI-пошуку" not in off
@@ -525,7 +525,7 @@ def test_keys_listed_intro_and_serp_gap() -> None:
     assert "половині H2/H3" in p and "на початку, і в середині, і в кінці" in p
     assert "продуктовий вступ" in p and "наші заслуги" in p
     assert "Проблема клієнта → що ми зробили" in p
-    assert "Аналіз видачі (SERP)" in p and "чого не знайде в Google" in p
+    assert "Аналіз видачі і унікальність" in p and "чого не знайде в Google" in p
     assert "Люди також питають" in p  # with research, Claude checks the live SERP
 
 
@@ -843,3 +843,31 @@ def test_takeaways_short_with_practice_and_cta():
     name = "«Коротко про головне» is short (≤ 70 words)"
     assert not {c.name: c for c in seo_check(long_md, "ВЛК")}[name].ok
     assert {c.name: c for c in seo_check(short_md, "ВЛК")}[name].ok
+
+
+def test_prompt_materials_first_clusters_and_unique_rules():
+    from datetime import date as _d
+
+    from contentfetch.core.write.brief import Source, build_brief
+    from contentfetch.core.write.prompts import (
+        PromptOptions,
+        build_chat_prompt,
+        build_system_prompt,
+        build_user_message,
+    )
+
+    sys_p = build_system_prompt(
+        PromptOptions(language="uk", keyword="ВЛК", template="", words=900, add_sources=False)
+    )
+    assert "## Матеріали" in sys_p and "Переказ джерела речення за реченням" in sys_p
+    assert "Інформаційний приріст" in sys_p and "перше речення під заголовком" in sys_p
+    assert "Перед виведенням подумки перевір" in sys_p
+    src = Source(n=1, title="T", url="https://a.ua/x", domain="a.ua", site_name=None,
+                 language="uk", published=_d(2026, 3, 1), word_count=120,
+                 markdown="## Строки\nТекст.", text="Текст.")  # fmt: skip
+    user = build_user_message(build_brief("ВЛК", [src]))
+    assert 'published="2026-03-01"' in user and 'words="120"' in user
+    chat = build_chat_prompt(sys_p, user)
+    # materials first, then the rules, the task last
+    assert chat.index("<sources>") < chat.index("<instructions>") < chat.index("Напиши статтю.")
+    assert chat.rstrip().endswith("Напиши статтю.")

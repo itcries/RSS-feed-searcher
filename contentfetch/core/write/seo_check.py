@@ -248,6 +248,18 @@ def ai_search_checks(md: str, keyword: str) -> list[Check]:
             "Почни кожен розділ H2 абзацом-відповіддю на 40–60 слів, який сам по собі "
             "відповідає на питання з підзаголовка; деталі — після нього.",
         ))  # fmt: skip
+        short = 0
+        for _, ps in content:
+            first = next((p for p in ps if p.strip()), "")
+            sent = re.split(r"(?<=[.!?])\s", first.strip(), maxsplit=1)[0] if first else ""
+            if sent and _is_prose(first) and len(sent.split()) <= 30:
+                short += 1
+        checks.append(Check(
+            "AI: first sentence of a section answers (≤ 30 words)", short >= 0.7 * len(content),
+            f"{short} of {len(content)} H2 sections", 1,
+            "Почни кожен розділ H2 одним реченням до 25 слів, яке саме відповідає на питання з "
+            "підзаголовка (предмет + відповідь + умова, строк або норма).",
+        ))  # fmt: skip
     dangling = [p for p in paras if _is_prose(p) and _DANGLING.match(p)]
     checks.append(Check(
         "AI: self-contained paragraphs", len(dangling) <= 1,
