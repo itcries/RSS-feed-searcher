@@ -84,6 +84,49 @@ tab_new, tab_drafts = st.tabs(["New article", f"Drafts ({len(drafts)})"])
 
 
 # --------------------------------------------------------------------------- new article
+def _gsc_help(
+    cfg: Any,
+    rows: list[dict[str, Any]],
+    found: list[dict[str, Any]],
+    ranking: dict[str, Any] | None,
+    keyword: str,
+) -> None:
+    """How Search Console feeds this article's prompt, with what it found for this topic."""
+    connected = bool(get_secrets().gsc_credentials_file and cfg.site.gsc_property)
+    if not connected:
+        status = "❌ не підключено — підключіть у Settings → Search Console"
+    elif not rows:
+        status = "⚠️ підключено, але даних за 90 днів немає (або помилка читання)"
+    else:
+        status = (
+            f"✅ {cfg.site.gsc_property} · {len(rows)} пар «запит → сторінка» за 90 днів · "
+            f"на тему «{keyword}»: {len(found)} запитів"
+            + (f", наша сторінка вже в Google: {ranking['page']}" if ranking else "")
+        )
+    with st.expander("ℹ️ Як Search Console використовується в промпті"):
+        st.markdown(
+            f"**Стан:** {status}\n\n"
+            "**1. Запити, за якими Google уже показує наш сайт.** Застосунок бере з Search "
+            "Console запити за 90 днів і відбирає ті, що стосуються теми (для однослівної теми — "
+            "з цим словом, для довшої — щонайменше 2/3 слів). Запити сторінок міст "
+            "відкидаються, якщо тема не про місто. Нижче вони в списку «🔎 Search Console»: "
+            "позначено 8 найпопулярніших, можна зняти чи додати. Позначені йдуть у промпт "
+            "розділом «Як нас уже шукають у Google» (запит · покази · позиція), і Claude дає "
+            "на кожен пряму відповідь у H2/H3, першому реченні розділу або FAQ. Запити, що "
+            "збігаються з головним чи додатковими ключами, не дублюються.\n\n"
+            "**2. Наша сторінка вже ранжується за ключем.** Якщо якась наша сторінка має від 20 "
+            "показів за цим ключем, зверху з'явиться попередження, а в режимі «🔄 Update our "
+            "existing article» вона буде першою в списку. Краще оновити її, ніж писати нову "
+            "статтю, яка конкуруватиме з нею в Google.\n\n"
+            "**3. Оновлення статті.** Коли обрано сторінку для оновлення, її запити з Search "
+            "Console (від 10 показів, до 10 запитів) додаються в SEO-ключі, щоб оновлена стаття "
+            "не втратила позиції, які вже має.\n\n"
+            "**Не потрапляє в промпт:** кліки, CTR і загальна статистика — вони на сторінці "
+            "Search Console. Дані кешуються на 1 годину. Підбір іде за ключем цього пошуку "
+            f"(«{keyword}»), а не за полем «Main keyword»."
+        )
+
+
 @st.cache_data(ttl=3600, show_spinner="Reading Search Console…")
 def _gsc_rows(key_file: str, prop: str) -> list[dict[str, Any]]:
     """Our query × page data for 90 days (once an hour); [] when not connected or on error."""
@@ -196,6 +239,7 @@ def _new_article(search: Search, sid: int) -> None:
     if gsc_rows:
         ranking = ranking_page(default_kw, gsc_rows, skip=(cfg.site.url,))
         gsc_found = prompt_queries(default_kw, gsc_rows, limit=15)
+    _gsc_help(cfg, gsc_rows, gsc_found, ranking, default_kw)
     if ranking and ranking["page"].rstrip("/") not in {m.url.rstrip("/") for m in same}:
         st.info(
             f"Google already shows our page [{ranking['page']}]({ranking['page']}) for this topic: "
