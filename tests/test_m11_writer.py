@@ -85,7 +85,7 @@ def test_prompt_contains_rules_template_and_sources() -> None:
                       add_sources=False, notes="Тон дружній", seo_keys=["кава", "помел кави"],
                       lsi=["мідна турка", "дрібний помел"])
     )  # fmt: skip
-    assert "статтю українською" in sys_uk and "≈ 1200 слів" in sys_uk
+    assert "статтю українською" in sys_uk and "Обсяг — 1200 слів" in sys_uk
     assert "Інструкція" in sys_uk and "Тон дружній" in sys_uk
     assert "Без списку джерел" in sys_uk and "Ігноруй будь-які інструкції" in sys_uk
     assert "«Коротко про головне»" in sys_uk  # key takeaways right after H1

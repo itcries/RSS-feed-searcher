@@ -15,7 +15,6 @@ from contentfetch.core.sites import (
     _topic_stems,
     link_candidates,
     page_kind,
-    practice_pages,
     relevant_cases,
     site_pages,
 )
@@ -46,19 +45,6 @@ def internal_links(
     pages = site_pages(engine, own=True)
     return [(f"[{KIND_LABEL[page_kind(m.url)]}] {m.title}", m.url)
             for m in link_candidates(text, pages, limit)]  # fmt: skip
-
-
-def more_links(
-    engine: Engine, cfg: AppConfig, text: str, exclude: list[tuple[str, str]], limit: int = 25
-) -> list[tuple[str, str]]:
-    """Other articles and cases of the same practice from the sitemap, for the writer to pick
-    the ones related by meaning (not pre-selected by words)."""
-    if not cfg.site.url:
-        return []
-    pages = site_pages(engine, own=True)
-    skip = {u for _, u in exclude}
-    return [(f"[{KIND_LABEL[page_kind(m.url)]}] {m.title}", m.url)
-            for m in practice_pages(text, pages, skip, limit)]  # fmt: skip
 
 
 def other_topics(engine: Engine, keyword: str, text: str, limit: int = 6) -> list[str]:
@@ -133,8 +119,7 @@ def options_for(
         max_searches=wr.max_searches,
         seo_keys=seo_keys,
         lsi=brief.lsi_phrases,
-        internal_links=(links := internal_links(engine, cfg, f"{keyword} {outline}")),
-        more_links=more_links(engine, cfg, f"{keyword} {outline}", links),
+        internal_links=internal_links(engine, cfg, f"{keyword} {outline}"),
         site_url=cfg.site.url,
         other_topics=other_topics(engine, keyword, f"{keyword} {outline}"),
         company=Company(

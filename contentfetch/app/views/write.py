@@ -44,7 +44,6 @@ from contentfetch.core.write.prompts import (
 from contentfetch.core.write.service import (
     cases_for,
     internal_links,
-    more_links,
     other_topics,
     read_our_page,
 )
@@ -293,9 +292,11 @@ def _new_article(search: Search, sid: int) -> None:
         tpl_name = c2.selectbox("Article type (prompt template)", tpl_names,
                                 key=f"write-tpl-{sid}",
                                 help="Edit or add templates in Settings → Writing.")  # fmt: skip
-        words = c3.number_input("Length (words)", 200, 6000, default_words, step=100,
+        words = c3.number_input("Article length (words)", 300, 6000, default_words, step=100,
                                 key=f"write-words-{sid}",
-                                help="Suggested from the length of the chosen sources.")  # fmt: skip
+                                help=f"Suggested {default_words}: the typical length of the top "
+                                "pages + 10%. Claude keeps within ±10% and fits sections, "
+                                "sub-questions and FAQ to this length.")  # fmt: skip
         keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}")
         seo_txt = st.text_area(
             "SEO keys (one per line or comma-separated; the main keyword is added automatically)",
@@ -382,7 +383,6 @@ def _new_article(search: Search, sid: int) -> None:
             + " ".join(brief.lsi_phrases)
         )
         links = internal_links(engine(), cfg, topic_text)
-        extra_links = more_links(engine(), cfg, topic_text, links)
         neighbours = other_topics(engine(), keyword, topic_text)
         st.session_state[f"write-seo-last-{sid}"] = seo_txt
         seo_keys = list(dict.fromkeys(k.strip() for k in re.split(r"[\n,;]", seo_txt) if k.strip()))
@@ -392,7 +392,7 @@ def _new_article(search: Search, sid: int) -> None:
                 language=language, keyword=keyword, template=template, words=int(words),
                 add_sources=add_sources, notes=notes, angle=angle, research=research,
                 max_searches=int(max_searches), seo_keys=seo_keys, lsi=brief.lsi_phrases,
-                internal_links=links, other_topics=neighbours, more_links=extra_links,
+                internal_links=links, other_topics=neighbours,
                 site_url=cfg.site.url, update_url=update_url,
                 gsc_queries=[(q, gsc_by_q[q]["impressions"], gsc_by_q[q]["position"])
                              for q in gsc_pick],
@@ -403,7 +403,7 @@ def _new_article(search: Search, sid: int) -> None:
             )
         )  # fmt: skip
         st.session_state[key] = {
-            "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links, "extra_links": extra_links,
+            "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links,
             "system": system, "user": build_user_message(brief, int(per_source), our_text, update_url),
             "neighbours": neighbours, "update_url": update_url,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
@@ -452,11 +452,6 @@ def _new_article(search: Search, sid: int) -> None:
             st.markdown("**Picked for this topic**")
             for title, url in links:
                 st.markdown(f"- {title} — {url}")
-            if p.get("extra_links"):
-                st.markdown(f"**Other pages of the same practice** ({len(p['extra_links'])}) — "
-                            "Claude picks the ones related by meaning:")  # fmt: skip
-                for title, url in p["extra_links"]:
-                    st.markdown(f"- {title} — {url}")
             if p.get("neighbours"):
                 st.markdown("**Planned separate articles** (covered briefly, not in depth):  \n"
                             + "  \n".join(p["neighbours"]))  # fmt: skip

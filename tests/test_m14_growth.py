@@ -505,10 +505,9 @@ def test_semantic_links_by_practice_and_synonyms() -> None:
     p = build_system_prompt(PromptOptions(
         language="uk", keyword="звільнення", template="", words=900, add_sources=False,
         internal_links=[("[послуга] Військовий адвокат", "https://ex.ua/posluhy/viyskoviy")],
-        more_links=[("[стаття] Як подати рапорт", "https://ex.ua/blog/raport")],
         site_url="https://ex.ua"))  # fmt: skip
     assert "за змістом, а не за збігом слів" in p and "https://ex.ua/sitemap.xml" in p
-    assert "Інші сторінки цієї ж практики" in p and "https://ex.ua/blog/raport" in p
+    assert "Інші сторінки цієї ж практики" not in p and "до 5 посилань" in p
 
 
 def test_keys_listed_intro_and_serp_gap() -> None:
@@ -871,3 +870,17 @@ def test_prompt_materials_first_clusters_and_unique_rules():
     # materials first, then the rules, the task last
     assert chat.index("<sources>") < chat.index("<instructions>") < chat.index("Напиши статтю.")
     assert chat.rstrip().endswith("Напиши статтю.")
+
+
+def test_prompt_length_is_a_firm_limit():
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    def sp(words: int) -> str:
+        return build_system_prompt(
+            PromptOptions(language="uk", keyword="ВЛК", template="", words=words, add_sources=False)
+        )
+
+    short, long_ = sp(800), sp(2000)
+    assert "Обсяг — 800 слів (допустимо 720–880" in short and "обсяг статті 720–880" in short
+    assert "3–5 повʼязаних підпитань" in short and "FAQ): 3 питання" in short
+    assert "5–8 повʼязаних" in long_ and "FAQ): 3–5 питань" in long_
