@@ -829,7 +829,7 @@ def test_takeaways_short_with_practice_and_cta():
         )
     )
     assert "увесь блок до 60 слів" in sys_p and "наша практика" in sys_p
-    assert "спонукає до звернення" in sys_p
+    assert "діловий заклик" in sys_p
     plain = build_system_prompt(
         PromptOptions(language="uk", keyword="ВЛК", template="", words=900, add_sources=False)
     )
@@ -884,3 +884,20 @@ def test_prompt_length_is_a_firm_limit():
     assert "Обсяг — 800 слів (допустимо 720–880" in short and "обсяг статті 720–880" in short
     assert "3–5 повʼязаних підпитань" in short and "FAQ): 3 питання" in short
     assert "5–8 повʼязаних" in long_ and "FAQ): 3–5 питань" in long_
+
+
+def test_prompt_key_report_professional_takeaways_and_comparison_table():
+    from contentfetch.core.write.drafts import split_key_report
+    from contentfetch.core.write.prompts import Company, PromptOptions, build_system_prompt
+
+    o = PromptOptions(language="uk", keyword="оскарження 130 стаття", template="",
+                      words=1500, add_sources=False, seo_keys=["штраф 130"],
+                      company=Company(about="Юридична компанія «Моє Право»."))  # fmt: skip
+    p = build_system_prompt(o)
+    assert "## Звіт по ключах" in p and "Прямих | Розбавлених" in p
+    assert "професійний" in p and "«Наш кейс:»" in p
+    assert "таблиця-порівняння" in p and "Юрист без практики в таких справах" in p
+    assert "без порівняння з іншими юристами" not in p
+    article, report = split_key_report("# H1\n\nТекст.\n\n---\n\n## Звіт по ключах\n| a | 1 |")
+    assert article == "# H1\n\nТекст." and report.startswith("## Звіт по ключах")
+    assert split_key_report("# H1\n\nТекст.") == ("# H1\n\nТекст.", "")

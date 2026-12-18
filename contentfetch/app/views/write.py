@@ -33,6 +33,7 @@ from contentfetch.core.write.drafts import (
     article_sources,
     list_drafts,
     save_draft,
+    split_key_report,
 )
 from contentfetch.core.write.prompts import (
     Company,
@@ -668,6 +669,7 @@ def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, key
         if len(text.split()) < 50:
             st.warning("Paste Claude's whole answer first.")
             return
+        text, key_report = split_key_report(text)
         upd = (st.session_state.get(f"prompt-{sid}") or {}).get("update_url", "")
         draft = save_draft(
             engine(), cfg, search,
@@ -683,6 +685,11 @@ def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, key
             f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%). "
             "Open the **Drafts** tab for the SEO checklist, edits and downloads."
         )
+        if key_report:
+            with st.expander(
+                "🔑 Звіт Claude по ключах (не зберігається в чернетці)", expanded=True
+            ):
+                st.markdown(key_report)
         md_path = Path(draft.path or "")
         if md_path.with_suffix(".docx").exists():
             st.download_button(

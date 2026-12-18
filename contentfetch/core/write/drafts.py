@@ -71,6 +71,22 @@ def split_meta(markdown: str) -> tuple[str, str, str]:
     return title, desc, body
 
 
+_KEY_REPORT = re.compile(
+    r"^\s*(?:#+\s*)?\**\s*(?:звіт по ключах|отчет по ключам|keyword report)", re.I | re.M
+)
+
+
+def split_key_report(markdown: str) -> tuple[str, str]:
+    """(the article, Claude's «Звіт по ключах» after it) — the report is not part of the draft."""
+    m = _KEY_REPORT.search(markdown)
+    if not m:
+        return markdown.strip(), ""
+    body = markdown[: m.start()].rstrip()
+    if body.endswith("---"):
+        body = body[:-3].rstrip()
+    return body, markdown[m.start() :].strip()
+
+
 def split_title(markdown: str) -> tuple[str, str]:
     """(title from the first ``# `` line, rest of the article)."""
     lines = markdown.strip().splitlines()
@@ -156,6 +172,7 @@ def save_draft(
     engine: Engine, cfg: AppConfig, search: Search, d: Draft, sources: list[Source]
 ) -> Draft:
     """Insert or update ``d``; refreshes title, meta, originality and the files."""
+    d.markdown, _ = split_key_report(d.markdown)
     meta_title, meta_desc, body = split_meta(d.markdown)
     if meta_title or meta_desc:
         d.meta_title, d.meta_description, d.markdown = meta_title, meta_desc, body
