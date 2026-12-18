@@ -448,6 +448,7 @@ def _new_article(search: Search, sid: int) -> None:
                                 cases=cases_for(cases, keyword, seo_keys),
                                 style_sample=style_sample),
                 meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
+                images=wr.images, image_style=wr.image_style,
             )
         )  # fmt: skip
         st.session_state[key] = {
@@ -687,7 +688,8 @@ def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, key
         )
         if key_report:
             with st.expander(
-                "🔑 Звіт Claude по ключах (не зберігається в чернетці)", expanded=True
+                "🔑 Промпти для зображень і звіт по ключах (не зберігаються в чернетці)",
+                expanded=True,
             ):
                 st.markdown(key_report)
         md_path = Path(draft.path or "")

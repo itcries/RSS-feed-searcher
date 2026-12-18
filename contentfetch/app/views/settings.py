@@ -416,6 +416,12 @@ with tabs[6]:
         "sections, self-contained paragraphs, question headings",
         wr.ai_search,
     )
+    wr.images = st.checkbox(
+        "Ask Claude for 2–3 images (header + infographic or topical scene) with alt text",
+        wr.images,
+    )
+    wr.image_style = st.text_area("Our image style (colours, photo vs. infographic look)",
+                                  wr.image_style, disabled=not wr.images)  # fmt: skip
     wr.examples = st.checkbox(
         "Include the «topic & intent» and «form» rules in the prompt (tables, bold, openers…)",
         wr.examples,

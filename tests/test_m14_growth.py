@@ -901,3 +901,20 @@ def test_prompt_key_report_professional_takeaways_and_comparison_table():
     article, report = split_key_report("# H1\n\nТекст.\n\n---\n\n## Звіт по ключах\n| a | 1 |")
     assert article == "# H1\n\nТекст." and report.startswith("## Звіт по ключах")
     assert split_key_report("# H1\n\nТекст.") == ("# H1\n\nТекст.", "")
+
+
+def test_prompt_images_with_alt_and_no_dates():
+    from contentfetch.core.write.drafts import split_key_report, split_title
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    o = PromptOptions(language="uk", keyword="оскарження 130", template="", words=1500,
+                      add_sources=False, images=True, image_style="світлий фон, синій акцент")  # fmt: skip
+    p = build_system_prompt(o)
+    assert "## Зображення (2–3" in p and "шапка" in p and "Alt — українською" in p
+    assert "жодних дат" in p and "синій акцент" in p and "## Промпти для зображень" in p
+    assert "## Зображення" not in build_system_prompt(PromptOptions(
+        language="uk", keyword="x", template="", words=800, add_sources=False))  # fmt: skip
+    md = "![Водій біля авто](shapka.webp)\n\n# Заголовок\n\nТекст.\n\n---\n## Промпти для зображень\n1."
+    article, extra = split_key_report(md)
+    assert extra.startswith("## Промпти") and split_title(article)[0] == "Заголовок"
+    assert split_title(article)[1].startswith("![Водій")

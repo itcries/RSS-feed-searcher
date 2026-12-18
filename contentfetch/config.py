@@ -217,6 +217,16 @@ class WriterConfig(BaseModel):
     faq: bool = True  # "Часті питання" block
     examples: bool = True  # "topic & intent" and "form" rules in the prompt
     ai_search: bool = True  # rules for being cited in AI Overviews / ChatGPT / Perplexity
+    images: bool = True  # 2–3 images (header + infographic/scene) with alt text
+    image_style: str = (  # our visual style, from the site's colours and font
+        "Стиль сайту «Моє Право»: чистий, сучасний, стриманий, діловий. Світлий фон "
+        "(#f5f7fa або білий), темно-синій (#0f1623) як основний, яскраво-синій (#0a5cf5) як "
+        "акцент; багато повітря, мʼякі тіні, заокруглені кути. Шапки — реалістичне фото в "
+        "природному світлі з невеликою глибиною різкості, українські реалії (дороги, авто, "
+        "документи, кабінет адвоката, військова форма ЗСУ — за темою), люди без чітких облич "
+        "або зі спини. Інфографіка — плоска, мінімалістична, шрифт Manrope, прості іконки "
+        "лініями, 3–6 блоків, короткі українські написи."
+    )
 
 
 class SiteConfig(BaseModel):

@@ -133,6 +133,8 @@ def options_for(
         faq=wr.faq,
         examples=wr.examples,
         ai_search=wr.ai_search,
+        images=wr.images,
+        image_style=wr.image_style,
     )
 
 

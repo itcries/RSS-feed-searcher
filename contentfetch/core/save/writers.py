@@ -233,6 +233,11 @@ def _add_markdown(doc: Any, md: str, heading_offset: int = 0) -> None:
             doc.add_heading(
                 _plain_inline(m.group(2)), level=min(9, len(m.group(1)) + heading_offset)
             )
+        elif m := re.match(r"^\s*!\[([^\]]*)\]\(([^)\s]+)[^)]*\)\s*$", line):
+            flush()  # image placeholder: file name and alt for the editor
+            doc.add_paragraph().add_run(
+                f"[Зображення: {m.group(2)} · alt: {m.group(1)}]"
+            ).italic = True
         elif re.match(r"^\s*[-*+]\s+", line):
             flush()
             doc.add_paragraph(_plain_inline(re.sub(r"^\s*[-*+]\s+", "", line)), style="List Bullet")

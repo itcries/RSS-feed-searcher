@@ -72,7 +72,8 @@ def split_meta(markdown: str) -> tuple[str, str, str]:
 
 
 _KEY_REPORT = re.compile(
-    r"^\s*(?:#+\s*)?\**\s*(?:звіт по ключах|отчет по ключам|keyword report)", re.I | re.M
+    r"^\s*(?:#+\s*)?\**\s*(?:звіт по ключах|отчет по ключам|keyword report|промпти для зображень|промпты для изображений|image prompts)",
+    re.I | re.M,
 )
 
 
@@ -90,8 +91,11 @@ def split_key_report(markdown: str) -> tuple[str, str]:
 def split_title(markdown: str) -> tuple[str, str]:
     """(title from the first ``# `` line, rest of the article)."""
     lines = markdown.strip().splitlines()
-    if lines and lines[0].startswith("# "):
-        return lines[0][2:].strip(), "\n".join(lines[1:]).strip()
+    for i, line in enumerate(lines):  # a header image may come before the H1
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[:i] + lines[i + 1 :]).strip()
+        if line.strip() and not line.lstrip().startswith("!["):
+            break
     return "", markdown.strip()
 
 
