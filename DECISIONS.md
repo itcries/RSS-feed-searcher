@@ -288,3 +288,6 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - The style is set in Settings → Writing («Our image style»). The default comes from the site's colours (#f5f7fa, #0f1623, #0a5cf5) and font (Manrope), since the blog has no published images yet.
 - In chat Claude generates the images if it can (an infographic can be SVG). If it can't, it prints a «## Промпти для зображень» block after the article: file name, alt, size, and an English prompt for an image generator. The app cuts this block from the draft together with the key report and shows both once.
 - `split_title` allows a header image before the H1. In the .docx an image line becomes an italic «[Зображення: файл · alt: …]» placeholder.
+
+## H3 and H4 headings in the prompt (2026-12-22)
+- H2 is a large subtopic, H3 a sub-question, stage or case inside it (sections over 200–250 words are split), H4 a specific situation or category inside an H3. No skipped levels and no headings for 1–2 sentences. Articles under 1000 words use H4 only when unavoidable.

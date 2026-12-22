@@ -918,3 +918,14 @@ def test_prompt_images_with_alt_and_no_dates():
     article, extra = split_key_report(md)
     assert extra.startswith("## Промпти") and split_title(article)[0] == "Заголовок"
     assert split_title(article)[1].startswith("![Водій")
+
+
+def test_prompt_uses_h3_and_h4():
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    def prompt(words: int) -> str:
+        return build_system_prompt(PromptOptions(
+            language="uk", keyword="x", template="", words=words, add_sources=False))  # fmt: skip
+
+    assert "H4 — лише під H3" in prompt(2000) and "H2–H4 (##, ###, ####)" in prompt(2000)
+    assert "Стаття коротка, тож H4" in prompt(700) and "Стаття коротка" not in prompt(2000)
