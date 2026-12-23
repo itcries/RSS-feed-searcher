@@ -929,3 +929,14 @@ def test_prompt_uses_h3_and_h4():
 
     assert "H4 — лише під H3" in prompt(2000) and "H2–H4 (##, ###, ####)" in prompt(2000)
     assert "Стаття коротка, тож H4" in prompt(700) and "Стаття коротка" not in prompt(2000)
+
+
+def test_prompt_people_first_and_few_law_references():
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    p = build_system_prompt(PromptOptions(
+        language="uk", keyword="x", template="", words=1500, add_sources=False))  # fmt: skip
+    assert p.index("Насамперед — для людей") < p.index("## Ключі і семантика")
+    assert "до 1 посилання на норму на 150 слів" in p
+    for old in ("поруч із твердженням", "з нормою закону", "має реквізити", "норма й орган"):
+        assert old not in p

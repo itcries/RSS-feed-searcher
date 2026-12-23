@@ -291,3 +291,7 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 
 ## H3 and H4 headings in the prompt (2026-12-22)
 - H2 is a large subtopic, H3 a sub-question, stage or case inside it (sections over 200–250 words are split), H4 a specific situation or category inside an H3. No skipped levels and no headings for 1–2 sentences. Articles under 1000 words use H4 only when unavoidable.
+
+## People first, few law references (2026-12-23)
+- A section placed before the SEO rules says to write for a reader without legal training and that clarity beats keys and other rules. Law references: about 1 per 150 words, at most 2 per H2, in brackets at the end of a sentence, no «Норма» table column. An article number that is the topic itself (e.g. ст. 130) does not count.
+- The older rules that asked for a norm next to every claim were rewritten, because they caused the overload. Facts are still checked against the law, but the reference is shown only when the reader needs it.

@@ -233,7 +233,7 @@ def ai_search_checks(md: str, keyword: str) -> list[Check]:
         "AI: answer-first opening (40–80 words, with the key)",
         15 <= ow <= 90 and _has_key(opening, keyword, 0.6), f"{ow} words", 2,
         "Зроби перший абзац прямою відповіддю на головний запит (40–60 слів) з головним "
-        "ключем: визначення або «так/ні, якщо…» з нормою закону.",
+        "ключем: визначення або «так/ні, якщо…» простими словами.",
     ))  # fmt: skip
     if content:
         good = 0
@@ -258,7 +258,7 @@ def ai_search_checks(md: str, keyword: str) -> list[Check]:
             "AI: first sentence of a section answers (≤ 30 words)", short >= 0.7 * len(content),
             f"{short} of {len(content)} H2 sections", 1,
             "Почни кожен розділ H2 одним реченням до 25 слів, яке саме відповідає на питання з "
-            "підзаголовка (предмет + відповідь + умова, строк або норма).",
+            "підзаголовка (предмет + відповідь + умова або строк).",
         ))  # fmt: skip
     dangling = [p for p in paras if _is_prose(p) and _DANGLING.match(p)]
     checks.append(Check(
