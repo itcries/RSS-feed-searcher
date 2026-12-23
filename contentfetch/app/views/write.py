@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -13,7 +12,7 @@ import pandas as pd
 import streamlit as st
 from sqlmodel import Session, col, select
 
-from contentfetch.app.drafts_ui import VERDICT, render_draft
+from contentfetch.app.drafts_ui import VERDICT, key_table, render_draft
 from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
 from contentfetch.config import get_config, get_secrets
@@ -41,6 +40,8 @@ from contentfetch.core.write.prompts import (
     build_chat_prompt,
     build_system_prompt,
     build_user_message,
+    missing_keys,
+    parse_keys,
 )
 from contentfetch.core.write.service import (
     cases_for,
@@ -124,8 +125,8 @@ def _gsc_help(
             "не втратила позиції, які вже має.\n\n"
             "**Не потрапляє в промпт:** кліки, CTR і загальна статистика — вони на сторінці "
             "Search Console. Дані кешуються на 1 годину. Підбір іде за полем «Main keyword» "
-            f"(зараз «{keyword}»): після зміни ключа натисніть «✅ Create the prompt», і список "
-            "запитів оновиться під новий ключ."
+            f"(зараз «{keyword}»): після зміни ключа список запитів оновлюється сам; щоб він "
+            "потрапив у промпт, натисніть «✅ Create the prompt»."
         )
 
 
@@ -207,12 +208,31 @@ def _new_article(search: Search, sid: int) -> None:
     suggested = [
         q
         for q in dict.fromkeys(
-            [*search.secondary_keywords, *(search.custom_queries or []),
-             *(search.keyword_variants or {}).values()]
+            # Not the keyword's versions in other languages: they are not keys of this text.
+            [*parse_keys("\n".join(search.secondary_keywords)), *(search.custom_queries or [])]
         )
         if q.strip() and q.strip().lower() != default_kw.strip().lower()
-        and not re.match(r"^(uk|ru|en):", q.strip())
+        and not re.match(r"^(uk|ru|en):", q.strip()) and "site:" not in q
     ]  # fmt: skip
+    # The two key fields live outside the form and keep their own state: typed text is never
+    # replaced by the page, only added to. "-keep" survives a visit to another page (Streamlit
+    # drops the state of widgets that are not shown), search.write_keys survives a reload.
+    kw_key, seo_key = f"write-kw-{sid}", f"write-seo-{sid}"
+    stored = search.write_keys or {}
+    if kw_key not in st.session_state:
+        st.session_state[kw_key] = st.session_state.get(
+            f"{kw_key}-keep", stored.get("keyword") or default_kw
+        )
+    if seo_key not in st.session_state:
+        st.session_state[seo_key] = st.session_state.get(
+            f"{seo_key}-keep", stored.get("seo", "\n".join(suggested))
+        )
+
+    def _add_keys(new: list[str]) -> None:
+        st.session_state[seo_key] = "\n".join(
+            parse_keys("\n".join([st.session_state.get(seo_key, ""), *new]))
+        )
+
     # One query = one article: warn when our site or our drafts already cover this keyword.
     our_pages = site_pages(engine(), own=True)
     same = existing_articles(default_kw, our_pages)
@@ -238,7 +258,7 @@ def _new_article(search: Search, sid: int) -> None:
     gsc_rows = _gsc_rows(get_secrets().gsc_credentials_file or "", cfg.site.gsc_property)
     ranking = None
     gsc_found: list[dict[str, Any]] = []
-    # Follows the «Main keyword» field (saved when the form is submitted), else the search's.
+    # Follows the «Main keyword» field (updated as soon as it is edited), else the search's.
     gsc_kw = (st.session_state.get(f"write-kw-{sid}") or default_kw).strip() or default_kw
     if gsc_rows:
         ranking = ranking_page(gsc_kw, gsc_rows, skip=(cfg.site.url,))
@@ -293,7 +313,9 @@ def _new_article(search: Search, sid: int) -> None:
         if page_q:
             st.caption("Queries this page already gets in Google (90 days), added to the SEO "
                        "keys: " + ", ".join(f"{r['query']} ({r['position']})" for r in page_q))  # fmt: skip
-            suggested = list(dict.fromkeys([*suggested, *(r["query"] for r in page_q)]))
+            if st.session_state.get(f"{seo_key}-page") != update_url:  # once per page
+                _add_keys([r["query"] for r in page_q])
+                st.session_state[f"{seo_key}-page"] = update_url
     gsc_pick: list[str] = []
     gsc_by_q = {g["query"]: g for g in gsc_found}
     if gsc_found:
@@ -317,19 +339,37 @@ def _new_article(search: Search, sid: int) -> None:
             return f"{k} · популярність {r['popularity']:.0f}{kd}"
 
         by_kw = {r["keyword"]: r for r in saved}
-        picked = st.multiselect(
+        pick_key = f"write-saved-kw-{sid}"
+
+        def _add_picked() -> None:
+            _add_keys(st.session_state.get(pick_key, []))
+            st.session_state[pick_key] = []
+
+        st.multiselect(
             "➕ Add saved keywords from Keyword Research to the SEO keys",
-            list(by_kw), key=f"write-saved-kw-{sid}", format_func=_label,
+            list(by_kw), key=pick_key, format_func=_label, on_change=_add_picked,
+            max_selections=1,  # Enter presses «Select N matches»: without this it added all of them
             placeholder="Type to search; the closest to the main keyword are on top",
-            help="Picked keywords are added to the SEO keys field below and go into the prompt.",
+            help="Pick keywords one at a time: each goes straight to the SEO keys field below, "
+            "where you can edit or delete it.",
         )  # fmt: skip
-        suggested = list(dict.fromkeys([*suggested, *picked]))
-    seo_key = f"write-seo-{sid}-{zlib.crc32('|'.join(suggested).encode())}"
-    # Keep what was already typed in the field when the key list changes.
-    typed = st.session_state.get(f"write-seo-last-{sid}", "")
-    seo_default = list(
-        dict.fromkeys([*(k.strip() for k in re.split(r"[\n,;]", typed) if k.strip()), *suggested])
-    )
+    keyword = st.text_input("Main keyword", key=kw_key).strip() or default_kw
+    seo_txt = st.text_area(
+        "SEO keys (one per line or comma-separated; the main keyword is added automatically)",
+        key=seo_key, height=180,
+        help="Exactly these keys go into the prompt as a numbered list; Claude uses every one "
+        "1–3 times, spread over headings and text.",
+    )  # fmt: skip
+    st.session_state[f"{kw_key}-keep"], st.session_state[f"{seo_key}-keep"] = keyword, seo_txt
+    seo_keys = [k for k in parse_keys(seo_txt) if k.casefold() != keyword.casefold()]
+    st.caption(f"Keys for the prompt: 1 main + {len(seo_keys)} extra.")
+    fit = max(5, int(st.session_state.get(f"write-words-{sid}", default_words)) // 100)
+    if len(seo_keys) > fit:
+        st.warning(
+            f"{len(seo_keys)} extra keys are too many for this length: Claude will skip some or "
+            f"the text will sound unnatural. Keep about {fit} (one per 100 words) or make the "
+            "article longer."
+        )
     with st.form(key=f"article-settings-{sid}"):
         c1, c2, c3 = st.columns([1, 2, 1])
         language = c1.selectbox(
@@ -345,15 +385,6 @@ def _new_article(search: Search, sid: int) -> None:
                                 help=f"Suggested {default_words}: the typical length of the top "
                                 "pages + 10%. Claude keeps within ±10% and fits sections, "
                                 "sub-questions and FAQ to this length.")  # fmt: skip
-        keyword = st.text_input("Main keyword", default_kw, key=f"write-kw-{sid}")
-        seo_txt = st.text_area(
-            "SEO keys (one per line or comma-separated; the main keyword is added automatically)",
-            "\n".join(seo_default),
-            # New keys (from the search or picked above) refresh the field: the key changes.
-            key=seo_key, height=140,
-            help="Each key goes into the prompt as a numbered list; Claude uses every one 1–3 "
-            "times, spread over headings and text.",
-        )  # fmt: skip
         with st.expander("🏢 Company, author and our cases (E-E-A-T)"):
             st.caption(
                 "Defaults come from Settings → Writing; changes here apply to this article only."
@@ -393,7 +424,14 @@ def _new_article(search: Search, sid: int) -> None:
             help="Each source is cut at a paragraph end after this many words (0 = whole "
             "text). Fewer words = shorter, cheaper prompt.",
         )  # fmt: skip
-        created = st.form_submit_button("✅ Create the prompt", type="primary")
+        # A flag, not the button's value: leaving the keys field also reruns the page, and that
+        # rerun would interrupt the creation and lose the click.
+        create_key = f"write-create-{sid}"
+        st.form_submit_button(
+            "✅ Create the prompt", type="primary",
+            on_click=lambda: st.session_state.update({create_key: True}),
+        )  # fmt: skip
+    created = st.session_state.get(create_key, False)
 
     key = f"prompt-{sid}"
     if created:
@@ -415,6 +453,7 @@ def _new_article(search: Search, sid: int) -> None:
                 except Exception:
                     our_text = ""
             if not our_text:
+                st.session_state[create_key] = False
                 st.error(f"Couldn't read {update_url}. Check the address and try again.")
                 return
         # Full texts: only the chosen pages; the analysis (outline, gaps, questions): every page
@@ -425,15 +464,19 @@ def _new_article(search: Search, sid: int) -> None:
             keyword or search.primary_keyword, [by_url.get(x.url, x) for x in sources], serp=serp
         )
         topic_text = (
-            f"{keyword} {' '.join(seo_txt.replace(',', ' ').split())} "
+            f"{keyword} {' '.join(seo_keys)} "
             + " ".join(i.heading for i in brief.outline[:10])
             + " "
             + " ".join(brief.lsi_phrases)
         )
         links = internal_links(engine(), cfg, topic_text)
         neighbours = other_topics(engine(), keyword, topic_text)
-        st.session_state[f"write-seo-last-{sid}"] = seo_txt
-        seo_keys = list(dict.fromkeys(k.strip() for k in re.split(r"[\n,;]", seo_txt) if k.strip()))
+        with Session(engine()) as s:
+            row = s.get(Search, sid)
+            if row is not None:
+                row.write_keys = {"keyword": keyword, "seo": seo_txt}
+                s.add(row)
+                s.commit()
         template = next((t.instructions for t in templates if t.name == tpl_name), "")
         system = build_system_prompt(
             PromptOptions(
@@ -461,6 +504,7 @@ def _new_article(search: Search, sid: int) -> None:
             "author": bool(author.strip()), "per_source": int(per_source),
             "at": __import__("datetime").datetime.now().strftime("%H:%M:%S"),
         }  # fmt: skip
+        st.session_state[create_key] = False
 
     p = st.session_state.get(key)
     if not p:
@@ -478,6 +522,9 @@ def _new_article(search: Search, sid: int) -> None:
         f"notes: {'yes' if p['notes'].strip() else 'no'} · angle: {'yes' if p['angle'].strip() else 'no'} · "
         f"research: {'yes' if p['research'] else 'no'}"
     )
+    if (keyword, seo_keys) != (p["keyword"], p["seo_keys"]):
+        st.warning("You changed the keys after this prompt was created: it still has the old "
+                   "ones. Press **✅ Create the prompt** again.")  # fmt: skip
     brief, links, sources = p["brief"], p["links"], p["sources"]
     system, user = p["system"], p["user"]
     language, tpl_name, keyword, words = p["language"], p["tpl_name"], p["keyword"], p["words"]
@@ -491,8 +538,12 @@ def _new_article(search: Search, sid: int) -> None:
                            mime="text/markdown", on_click="ignore")  # fmt: skip
     if p.get("gsc_queries"):
         st.caption("🔎 Search Console queries in the prompt: " + ", ".join(p["gsc_queries"]))
+    lost = missing_keys(system, keyword, seo_keys)
+    if lost:
+        st.error("These keys did not get into the prompt: " + "; ".join(lost))
     if seo_keys:
-        with st.expander(f"🔑 SEO keys in the prompt ({len(seo_keys) + 1})"):
+        with st.expander(f"🔑 Checked: all {len(seo_keys) + 1} keys are in the prompt"
+                         if not lost else "🔑 Keys", expanded=bool(lost)):  # fmt: skip
             st.markdown(f"- **{keyword}** (main)\n" + "\n".join(f"- {k}" for k in seo_keys))
     if st.session_state.get(f"sitemap-{sid}"):
         st.caption("🗺 " + st.session_state[f"sitemap-{sid}"])
@@ -686,6 +737,8 @@ def _chat_mode(search: Search, sid: int, brief: Any, system: str, user: str, key
             f"{VERDICT.get(str(o.get('verdict')), '')} (max overlap {o.get('max_percent')}%). "
             "Open the **Drafts** tab for the SEO checklist, edits and downloads."
         )
+        with st.expander("🔑 Keys in the text, counted by the app", expanded=True):
+            key_table(draft.markdown, [keyword, *seo_keys])
         if key_report:
             with st.expander(
                 "🔑 Промпти для зображень і звіт по ключах (не зберігаються в чернетці)",

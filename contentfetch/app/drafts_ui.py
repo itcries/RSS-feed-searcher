@@ -21,7 +21,7 @@ from contentfetch.core.write.prompts import (
     build_translation_prompt,
 )
 from contentfetch.core.write.schema import json_ld, json_ld_script, to_html
-from contentfetch.core.write.seo_check import check_draft, fix_instructions, score
+from contentfetch.core.write.seo_check import check_draft, fix_instructions, key_usage, score
 from contentfetch.db.models import Draft, Search
 
 VERDICT = {
@@ -166,6 +166,19 @@ def rewrite_box(d: Draft, search: Search) -> None:
             st.success(f"Saved as version #{new.id}. Reload the page to see it at the top.")
 
 
+def key_table(markdown: str, keys: list[str]) -> None:
+    """How often each key is really used in the text; the unused ones are named first."""
+    rows = key_usage(markdown, keys)
+    unused = [r["key"] for r in rows if not r["exact"] and not r["diluted"]]
+    if unused:
+        st.warning("Not used in the text: " + "; ".join(unused))
+    st.dataframe(
+        [{"": "✅" if r["exact"] else "🟡" if r["diluted"] else "❌", "Key": r["key"],
+          "Exact": r["exact"], "Diluted": r["diluted"]} for r in rows],
+        hide_index=True, width="stretch",
+    )  # fmt: skip
+
+
 def _seo_panel(d: Draft) -> None:
     cfg = get_config()
     checks = check_draft(d.markdown, d.keyword, d.meta_title, d.meta_description, d.seo_keys,
@@ -177,6 +190,8 @@ def _seo_panel(d: Draft) -> None:
             st.markdown(
                 f"{'✅' if c.ok else '❌'} **{c.name}**" + (f" — {c.detail}" if c.detail else "")
             )
+        st.markdown("**Keys in the text**")
+        key_table(d.markdown, [d.keyword, *(d.seo_keys or [])])
         if failed and st.button("🛠 Fix these with Claude", key=f"seo-fix-{d.id}",
                                 help="Opens «Rewrite with corrections» with the fixes filled in: then get a prompt "
                                 "for Claude chat (no API cost) or rewrite with the API."):  # fmt: skip

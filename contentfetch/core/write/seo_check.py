@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from contentfetch.core.rank.text import tokenize
 
@@ -58,6 +59,16 @@ def _has_key(text: str, keyword: str, share: float = 0.75) -> bool:
 def _count_key(text: str, keyword: str) -> int:
     """Sentences that contain (most of) the keyword: a density measure tolerant of cases."""
     return sum(1 for s in re.split(r"(?<=[.!?…])\s+|\n+", text) if _has_key(s, keyword))
+
+
+def key_usage(md: str, keys: list[str]) -> list[dict[str, Any]]:
+    """Per key: exact uses and sentences with a diluted form (counted here, not by Claude)."""
+    text = _LINK.sub(r"\1", md)
+    rows = []
+    for k in keys:
+        exact = exact_count(text, k)
+        rows.append({"key": k, "exact": exact, "diluted": max(0, _count_key(text, k) - exact)})
+    return rows
 
 
 def check_draft(
@@ -136,8 +147,8 @@ def check_draft(
               "Прибери з Meta title і Meta description суми, номери статей, дати й строки — "
               "лишай тему, користь і заклик."))  # fmt: skip
     if seo_keys:
-        used = [k for k in seo_keys if _has_key(md, k, 0.8)]
-        add(Check("Extra SEO keys used (exact or diluted)", len(used) >= 0.7 * len(seo_keys),
+        used = [r["key"] for r in key_usage(md, seo_keys) if r["exact"] or r["diluted"]]
+        add(Check("Extra SEO keys used (exact or diluted)", len(used) == len(seo_keys),
                   f"{len(used)} of {len(seo_keys)}", 1,
                   "Природно вплети додаткові ключі, яких бракує: "
                   + "; ".join(k for k in seo_keys if k not in used)))  # fmt: skip
@@ -302,4 +313,7 @@ def exact_count(md: str, keyword: str) -> int:
     k = _norm(keyword)
     if not k:
         return 0
-    return len(re.findall(r"(?<!\w)" + re.escape(k) + r"(?!\w)", _norm(md)))
+    # Not across lines or sentences; a dot after a short word is an abbreviation («130 ст. КУпАП»).
+    parts = re.split(r"\n+|[!?…]+\s+|(?<=\w{4})\.\s+", md)
+    pattern = re.compile(r"(?<!\w)" + re.escape(k) + r"(?!\w)")
+    return sum(len(pattern.findall(_norm(part))) for part in parts)

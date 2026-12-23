@@ -42,6 +42,7 @@ _FTS_SQL = [
 _ADDED_COLUMNS = [
     ("search", "languages", "JSON DEFAULT '[]'"),
     ("search", "keyword_variants", "JSON DEFAULT '{}'"),
+    ("search", "write_keys", "JSON DEFAULT '{}'"),
     ("search", "ukrainian_only", "BOOLEAN NOT NULL DEFAULT 0"),
     ("article", "alternates", "JSON DEFAULT '[]'"),
     ("article", "translation_of", "INTEGER"),

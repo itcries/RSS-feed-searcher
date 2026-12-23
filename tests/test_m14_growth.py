@@ -940,3 +940,32 @@ def test_prompt_people_first_and_few_law_references():
     assert "до 1 посилання на норму на 150 слів" in p
     for old in ("поруч із твердженням", "з нормою закону", "має реквізити", "норма й орган"):
         assert old not in p
+
+
+def test_every_key_from_the_field_gets_into_the_prompt():
+    from contentfetch.core.write.prompts import (
+        PromptOptions,
+        build_system_prompt,
+        missing_keys,
+        parse_keys,
+    )
+    from contentfetch.core.write.seo_check import key_usage
+
+    text = (
+        "1. пʼяне водіння штраф\n- 130 стаття штраф\nоскарження 130 ст\t1200; "
+        'позовна заява зразок"\n130 Стаття штраф, 3 група інвалідності\n\n'
+    )
+    keys = parse_keys(text)
+    assert keys == ["пʼяне водіння штраф", "130 стаття штраф", "оскарження 130 ст",
+                    "позовна заява зразок", "3 група інвалідності"]  # fmt: skip
+    p = build_system_prompt(PromptOptions(language="uk", keyword="оскарження 130 стаття",
+                                          template="", words=1500, add_sources=False,
+                                          seo_keys=keys))  # fmt: skip
+    assert missing_keys(p, "оскарження 130 стаття", keys) == []
+    assert missing_keys(p, "інший", [*keys, "загублений ключ"]) == ["інший", "загублений ключ"]
+
+    md = "Оскарження (130 ст.) можливе.\n\nШтраф за водіння. Позовна заява.\n\nЗразок тут."
+    use = {r["key"]: (r["exact"], r["diluted"]) for r in key_usage(md, keys)}
+    assert use["оскарження 130 ст"] == (1, 0)
+    # words scattered over different sentences are not a use of the key
+    assert use["позовна заява зразок"] == (0, 0)

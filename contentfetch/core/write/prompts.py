@@ -83,6 +83,25 @@ def _bullets(items: list[str]) -> str:
     return "\n".join(f"- {x}" for x in items if x)
 
 
+def parse_keys(text: str) -> list[str]:
+    """SEO keys typed or pasted by the user: any separator, no quotes, bullets or duplicates."""
+    out: dict[str, str] = {}
+    for part in re.split(r"[\n,;\t]", text):
+        k = re.sub(r"^\s*(?:[-–—•*]+\s+|\d{1,2}[.)]\s+)", "", part)
+        k = " ".join(k.strip(' "«»“”„').split())
+        if k and not re.fullmatch(r"[\d\s.%–-]+", k):  # a pasted volume/difficulty column
+            out.setdefault(k.casefold(), k)
+    return list(out.values())
+
+
+def missing_keys(system: str, keyword: str, keys: list[str]) -> list[str]:
+    """Keys that did not get into the finished prompt (should always be empty)."""
+    listed = {m.casefold() for m in re.findall(r"^\d+\. (.+)$", system, re.M)}
+    main = keyword.strip()
+    lost = [] if f"Головний ключ: {main}" in system else [main]
+    return lost + [k for k in keys if k.casefold() not in listed | {main.casefold()}]
+
+
 def build_system_prompt(o: PromptOptions) -> str:
     """The rules, one section per topic: each requirement is stated once."""
     lang_name, lang_rules, takeaways, sources_h = LANGUAGES.get(
@@ -168,8 +187,9 @@ def build_system_prompt(o: PromptOptions) -> str:
                 "10 днів від дня, коли суд виніс постанову. Друга спроба навряд чи буде, тому "
                 "скаргу варто одразу підготувати ретельно».",
                 "Прочитай речення вголос: якщо так не сказав би адвокат клієнтові на консультації "
-                "— перепиши. Якщо ключ, норма чи інше правило робить речення важким, "
-                "зрозумілість важливіша.",
+                "— перепиши. Якщо норма чи інше правило робить речення важким, "
+                "зрозумілість важливіша. Ключ не пропускай, а перебудуй речення або знайди для "
+                "нього природніше місце.",
             ]
         )
     )
@@ -387,8 +407,12 @@ def build_system_prompt(o: PromptOptions) -> str:
                     "Текст: перше вживання — у першому-другому реченні розділу, до якого ключ "
                     "найбільше пасує; ключі мають бути і на початку, і в середині, і в кінці "
                     "статті (зокрема у FAQ); не більше двох різних ключів в одному абзаці.",
-                    "Ключ, який граматично не вписується, використай у розбавленій формі, але не "
-                    "пропускай. Перед виведенням подумки перевір, що кожен ключ є в тексті.",
+                    "Розділові знаки між словами ключа дозволені й не порушують прямого входження: "
+                    "«[слово1] [слово2]: …», «[слово1] ([слово2] …)». Ключ, який граматично не "
+                    "вписується в речення, так постав у підзаголовок, питання FAQ або назву "
+                    "таблиці; якщо й це неможливо — використай розбавлену форму, але не пропускай.",
+                    "Перед виведенням пройди список ключів за номерами й перевір, що кожен є в "
+                    "тексті; якого немає — додай.",
                 ]
             )
         )

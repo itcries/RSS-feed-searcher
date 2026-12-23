@@ -295,3 +295,9 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 ## People first, few law references (2026-12-23)
 - A section placed before the SEO rules says to write for a reader without legal training and that clarity beats keys and other rules. Law references: about 1 per 150 words, at most 2 per H2, in brackets at the end of a sentence, no «Норма» table column. An article number that is the topic itself (e.g. ст. 130) does not count.
 - The older rules that asked for a norm next to every claim were rewritten, because they caused the overload. Facts are still checked against the law, but the reference is shown only when the reader needs it.
+
+## SEO keys never get lost on the way to the prompt (2026-12-23)
+- Bugs found: picking a saved keyword replaced text typed in the SEO keys field; Enter in that list added every match (354 in one test); the keyword's Russian version became a required key of the Ukrainian text; keys were reset by a page reload or an app restart.
+- The Main keyword and SEO keys fields are now outside the form and keep their own text; the app only adds to it. The last used keys are stored in `search.write_keys`. Create uses a flag, because leaving the field reruns the page and used to swallow the click.
+- `parse_keys` cleans pasted lists; `missing_keys` checks the finished prompt; the page warns when keys changed after the prompt was made and when there are more than one key per 100 words.
+- `key_usage` counts exact and diluted uses per sentence and is shown after saving and in the SEO checklist. All extra keys must be used to pass (was 70%, and words scattered over the whole text counted).
