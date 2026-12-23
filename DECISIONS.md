@@ -301,3 +301,4 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - The Main keyword and SEO keys fields are now outside the form and keep their own text; the app only adds to it. The last used keys are stored in `search.write_keys`. Create uses a flag, because leaving the field reruns the page and used to swallow the click.
 - `parse_keys` cleans pasted lists; `missing_keys` checks the finished prompt; the page warns when keys changed after the prompt was made and when there are more than one key per 100 words.
 - `key_usage` counts exact and diluted uses per sentence and is shown after saving and in the SEO checklist. All extra keys must be used to pass (was 70%, and words scattered over the whole text counted).
+- Exact matches are required (2026-12-23, user's decision): a key such as «оскарження 130 стаття» is a real query and must appear word for word at least once. A diluted form no longer replaces it, in the prompt or in the checklist.

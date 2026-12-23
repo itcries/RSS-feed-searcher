@@ -147,10 +147,10 @@ def check_draft(
               "Прибери з Meta title і Meta description суми, номери статей, дати й строки — "
               "лишай тему, користь і заклик."))  # fmt: skip
     if seo_keys:
-        used = [r["key"] for r in key_usage(md, seo_keys) if r["exact"] or r["diluted"]]
-        add(Check("Extra SEO keys used (exact or diluted)", len(used) == len(seo_keys),
+        used = [r["key"] for r in key_usage(md, seo_keys) if r["exact"]]
+        add(Check("Every extra SEO key used word for word", len(used) == len(seo_keys),
                   f"{len(used)} of {len(seo_keys)}", 1,
-                  "Природно вплети додаткові ключі, яких бракує: "
+                  "Додай прямі входження ключів (слово в слово, без зміни відмінків і порядку): "
                   + "; ".join(k for k in seo_keys if k not in used)))  # fmt: skip
     if lsi:
         used_lsi = [p for p in lsi if _has_key(md, p, 1.0)]

@@ -169,9 +169,9 @@ def rewrite_box(d: Draft, search: Search) -> None:
 def key_table(markdown: str, keys: list[str]) -> None:
     """How often each key is really used in the text; the unused ones are named first."""
     rows = key_usage(markdown, keys)
-    unused = [r["key"] for r in rows if not r["exact"] and not r["diluted"]]
+    unused = [r["key"] for r in rows if not r["exact"]]
     if unused:
-        st.warning("Not used in the text: " + "; ".join(unused))
+        st.warning("No exact match in the text: " + "; ".join(unused))
     st.dataframe(
         [{"": "✅" if r["exact"] else "🟡" if r["diluted"] else "❌", "Key": r["key"],
           "Exact": r["exact"], "Diluted": r["diluted"]} for r in rows],

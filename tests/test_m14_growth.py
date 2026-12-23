@@ -969,3 +969,20 @@ def test_every_key_from_the_field_gets_into_the_prompt():
     assert use["оскарження 130 ст"] == (1, 0)
     # words scattered over different sentences are not a use of the key
     assert use["позовна заява зразок"] == (0, 0)
+
+
+def test_every_key_needs_an_exact_match():
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+    from contentfetch.core.write.seo_check import check_draft
+
+    p = build_system_prompt(PromptOptions(
+        language="uk", keyword="x", template="", words=1500, add_sources=False,
+        seo_keys=["оскарження 130 стаття"]))  # fmt: skip
+    assert "пряме входження обовʼязкове для кожного ключа" in p
+    assert "ламає граматику" not in p and "лише розбавлене" not in p
+
+    def ok(md: str) -> bool:
+        checks = check_draft(md, "x", seo_keys=["оскарження 130 стаття"])
+        return next(c.ok for c in checks if c.name.startswith("Every extra"))
+
+    assert ok("## Оскарження 130 стаття: строки") and not ok("Оскарження за статтею 130 можливе.")
