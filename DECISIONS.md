@@ -311,3 +311,6 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - The page length minimum is capped at 500 words (`MAX_MIN_WORDS`), also for old searches: it is not the length of our article.
 - Pages in the article's language are ticked first, then by rank.
 - The prompt starts with «відповідь на запитання, а не текст навколо ключа» (every sentence must answer the query), then «Сутності навколо ключів» and «Лише Україна».
+
+## From questions to blocks (2026-12-25, the user's scheme)
+- The prompt builds the plan as keyword → user's questions → information blocks → components. The type of answer picks the component: characteristics → table, rules → explanation and scheme, alternatives → comparison or catalogue, actions → steps, lists → bullets, risks → «помилка → наслідок → як уникнути». This replaces the older one-line rule about tables and lists.

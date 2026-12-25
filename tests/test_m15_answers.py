@@ -107,3 +107,12 @@ def test_sources_in_the_article_language_come_first() -> None:
 
     arts = [art(1, "ru", 95), art(2, "uk", 80), art(3, "uk", 70), art(4, "uk", 5)]
     assert pick_sources(arts, "uk", 3) == [2, 3, 1]  # type: ignore[arg-type]
+
+
+def test_prompt_goes_from_questions_to_blocks_and_components() -> None:
+    p = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=1500,
+                                          add_sources=False))  # fmt: skip
+    assert "Ключ → запитання користувача → інформаційні блоки → компоненти" in p
+    for rule in ("→ таблиця;", "→ пояснення та схема", "→ порівняння в таблиці або каталог"):
+        assert rule in p, rule
+    assert p.index("## Від запитань до блоків") < p.index("## Структура і форма")
