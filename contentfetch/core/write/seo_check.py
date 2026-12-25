@@ -119,9 +119,9 @@ def check_draft(
     tk = _takeaways_text(md)
     if tk is not None:
         tk_words = len(tk.split())
-        add(Check("«Коротко про головне» is short (≤ 70 words)", tk_words <= 70,
+        add(Check("«Коротко про головне» is short (≤ 90 words)", tk_words <= 90,
                   f"{tk_words} words", 1,
-                  "Скороти «Коротко про головне»: 3–4 пункти по одному реченню до 15 слів, "
+                  "Скороти «Коротко про головне»: 3 факти-відповіді й до 2 пунктів про нас, по одному реченню до 18 слів, "
                   "без пояснень; деталі перенеси в розділи."))  # fmt: skip
     add(Check("FAQ block", any(t in low for t in FAQ), "", 1,
               "Додай наприкінці блок «Часті питання» з 3–5 питаннями й короткими відповідями."))  # fmt: skip

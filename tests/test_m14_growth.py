@@ -828,18 +828,19 @@ def test_takeaways_short_with_practice_and_cta():
             company=Company(about="«Моє Право», адвокати"),
         )
     )
-    assert "увесь блок до 60 слів" in sys_p and "наша практика" in sys_p
+    assert "увесь блок до 80 слів" in sys_p and "наша практика" in sys_p
     assert "діловий заклик" in sys_p
+    assert "факти, які відповідають на головні запити людей" in sys_p and "ChatGPT" in sys_p
     plain = build_system_prompt(
         PromptOptions(language="uk", keyword="ВЛК", template="", words=900, add_sources=False)
     )
-    assert "увесь блок до 60 слів" in plain and "наша практика" not in plain
+    assert "увесь блок до 80 слів" in plain and "наша практика" not in plain
 
-    long_md = "# ВЛК\n\n## Коротко про головне\n" + "- " + "слово " * 90 + "\n\n## Далі\nтекст"
+    long_md = "# ВЛК\n\n## Коротко про головне\n" + "- " + "слово " * 100 + "\n\n## Далі\nтекст"
     short_md = (
         "# ВЛК\n\n## Коротко про головне\n- Строк 30 днів.\n- Подайте рапорт.\n\n## Далі\nтекст"
     )
-    name = "«Коротко про головне» is short (≤ 70 words)"
+    name = "«Коротко про головне» is short (≤ 90 words)"
     assert not {c.name: c for c in seo_check(long_md, "ВЛК")}[name].ok
     assert {c.name: c for c in seo_check(short_md, "ВЛК")}[name].ok
 
