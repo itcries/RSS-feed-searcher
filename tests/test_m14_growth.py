@@ -524,7 +524,7 @@ def test_keys_listed_intro_and_serp_gap() -> None:
     assert "половині H2/H3" in p and "на початку, і в середині, і в кінці" in p
     assert "продуктовий вступ" in p and "наші заслуги" in p
     assert "Проблема клієнта → що ми зробили" in p
-    assert "Аналіз видачі і унікальність" in p and "чого не знайде в Google" in p
+    assert "Аналіз видачі і унікальність" in p and "чого людина не знайде в Google" in p
     assert "Люди також питають" in p  # with research, Claude checks the live SERP
 
 
@@ -620,9 +620,9 @@ def test_brief_analyses_all_found_pages_but_sends_few() -> None:
     serp = [src(i, ["Строки оскарження", "Які документи потрібні"]) for i in range(1, 7)]
     brief = build_brief("оскарження", serp[:2], serp=serp)
     md = render_brief(brief)
-    assert "Search results analysed: 6 pages · sent in full: 2" in md
+    assert "Строки оскарження" in md and brief.serp_pages == 6
     msg = build_user_message(brief)
-    assert msg.count("<source ") == 2 and "текст 6" not in msg
+    assert "<source" not in msg and "текст" not in msg
 
 
 def test_relevant_cases_per_topic() -> None:
@@ -656,7 +656,7 @@ def test_update_mode_prompt_and_message() -> None:
                                               add_sources=False))  # fmt: skip
     assert "Оновлення нашої статті" not in plain
     msg = build_user_message(
-        build_brief("ВЛК", []), 0, "# Стара стаття\n\nТекст.", "https://ex.ua/vlk"
+        build_brief("ВЛК", []), "# Стара стаття\n\nТекст.", "https://ex.ua/vlk"
     )
     assert '<our_article url="https://ex.ua/vlk">' in msg and msg.rstrip().endswith(
         "Онови нашу статтю."
@@ -865,10 +865,10 @@ def test_prompt_materials_first_clusters_and_unique_rules():
                  language="uk", published=_d(2026, 3, 1), word_count=120,
                  markdown="## Строки\nТекст.", text="Текст.")  # fmt: skip
     user = build_user_message(build_brief("ВЛК", [src]))
-    assert 'published="2026-03-01"' in user and 'words="120"' in user
+    assert "[1] T — https://a.ua/x, 2026-03-01" in user
     chat = build_chat_prompt(sys_p, user)
     # materials first, then the rules, the task last
-    assert chat.index("<sources>") < chat.index("<instructions>") < chat.index("Напиши статтю.")
+    assert chat.index("<brief>") < chat.index("<instructions>") < chat.index("Напиши статтю.")
     assert chat.rstrip().endswith("Напиши статтю.")
 
 

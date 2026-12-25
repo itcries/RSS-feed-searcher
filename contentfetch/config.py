@@ -68,6 +68,11 @@ class SearchConfig(BaseModel):
     )
 
 
+# The most a search may ask of a page's length. Longer is not better: the best answers are
+# often on short pages, and the long ones left over are encyclopaedias.
+MAX_MIN_WORDS = 500
+
+
 class DefaultsConfig(BaseModel):
     language: str = "uk"  # primary language: its version wins when a site has uk + ru copies
     languages: list[str] = Field(default_factory=lambda: ["uk", "ru"])  # accepted article languages
@@ -117,7 +122,8 @@ class RankConfig(BaseModel):
     use_embeddings: bool = True
     weights: RankWeights = Field(default_factory=RankWeights)
     trusted_domains: dict[str, float] = Field(default_factory=dict)
-    blocked_domains: list[str] = Field(default_factory=list)
+    # Encyclopaedias describe a subject in general; they do not answer a client's question.
+    blocked_domains: list[str] = Field(default_factory=lambda: ["wikipedia.org"])
     ukrainian_site_bonus: float = Field(5, ge=0, le=50)  # points for .ua / known Ukrainian sites
 
 
@@ -181,8 +187,8 @@ class WriterConfig(BaseModel):
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_tokens: int = Field(32000, ge=2000, le=128000)
     max_sources: int = Field(10, ge=1, le=30)
-    # Words sent to Claude from each source (0 = all). Long sources are the main cost.
-    max_words_per_source: int = Field(1500, ge=0, le=20000)
+    # Words of short answers taken from all sources together (never whole articles).
+    answer_words: int = Field(700, ge=100, le=3000)
     # Originality check: share of the draft's 8-word phrases found in one source.
     max_overlap_percent: float = Field(8.0, ge=0, le=100)
     # Let Claude search the web while writing (checks facts, finds newer/extra information).

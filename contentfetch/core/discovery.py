@@ -108,6 +108,38 @@ def ukrainian_page_reason(language: str | None, page_html: str, text: str) -> st
     return "not a Ukrainian site (outside .ua, no Ukrainian signs on the page)"
 
 
+# Russian law, bodies and money. Ukrainian pages mention Russia (the war), but not these.
+_RU_LAW = re.compile(
+    r"\b(?:гк|ук|коап|тк|апк|гпк|упк|кас|фз|вс|мо|минобороны|правительств\w+|президент\w*|"
+    r"граждан\w*|законодательств\w+|конституц\w+)\s+(?:рф|россии|российской федерации)\b|"
+    r"российск\w+ импери\w+|госдум\w*|росгварди\w*|\bрубл\w+|\bруб\.|\d-фз\b|"
+    r"в москве|санкт-петербург\w*",
+    re.I,
+)
+_UA_LAW = re.compile(
+    r"україн\w*|украин\w*|\bтцк\b|\bзсу\b|\bвсу\b|\bгрн\b|₴|гривен\w*|гривн\w*|"
+    r"верховн\w+ рад\w+|кабмін\w*|кабмин\w*|купап|\bкуоап\b|\.gov\.ua",
+    re.I,
+)
+
+
+def russian_page_reason(url: str, text: str = "") -> str | None:
+    """Skip reason for a page about Russia: a Russian site, or a text on Russian law and life.
+
+    Articles here are only about Ukraine. The address alone is not enough: ru.wikipedia.org is
+    an .org site, and many Russian law pages live on .com.
+    """
+    host = domain_of(url)
+    if host.rsplit(".", 1)[-1] in ("ru", "su", "рф", "xn--p1ai"):
+        return "Russian site"
+    if host.startswith("ru.") and not host.endswith(".ua"):
+        return "Russian edition of an international site"
+    ru = len(_RU_LAW.findall(text))
+    if ru >= 3 and ru > len(_UA_LAW.findall(text)):
+        return "about Russia (its law, bodies or money), not Ukraine"
+    return None
+
+
 def language_section(url: str, sections: dict[str, list[str]]) -> str | None:
     """Language of a site section from the URL path (``site.ua/ru/...`` → ``ru``)."""
     first = urlsplit(url).path.strip("/").split("/", 1)[0].lower()
@@ -128,23 +160,27 @@ def generate_queries(
 ) -> list[str]:
     """Build rule-based query variants (no AI).
 
-    Order: the bare keyword, keyword + each secondary, keyword + all secondaries, then
-    templates ("{kw} guide", "how to {kw}", ...). With include-only domains, the top
-    queries are repeated with ``site:`` for each domain.
+    Order: the bare keyword, then secondaries and templates in turn ("{kw} строки",
+    "{kw} що робити", ...), so the limit never cuts off the questions. A secondary of two or
+    more words is a query of its own; a single word is added to the keyword. With
+    include-only domains, the top queries are repeated with ``site:`` for each domain.
     """
     primary = " ".join(primary.split())
     secondary = [" ".join(s.split()) for s in secondary if s.strip()]
-    base: list[str] = [primary]
-    base += [f"{primary} {s}" for s in secondary]
-    if len(secondary) > 1:
-        base.append(f"{primary} {' '.join(secondary)}")
+    # Templates without a bare "{kw}" (Russian: always "… в Украине") leave the bare one out.
+    base: list[str] = [primary] if "{kw}" in templates or not templates else []
+    extra = [s if len(s.split()) > 1 else f"{primary} {s}" for s in secondary]
+    asked: list[str] = []
     first_word = primary.split()[0].casefold() if primary else ""
     for t in templates:
         prefix = t.split("{kw}")[0].strip().casefold()
         # "how to {kw}" makes no sense when the keyword is already "how to ..." or "як ..."
         if prefix and (first_word in QUESTION_WORDS or primary.casefold().startswith(prefix)):
             continue
-        base.append(t.format(kw=primary))
+        asked.append(t.format(kw=primary))
+    asked = [q for q in asked if q.casefold() != primary.casefold()]
+    for i in range(max(len(extra), len(asked))):
+        base += extra[i : i + 1] + asked[i : i + 1]
 
     seen: set[str] = set()
     unique: list[str] = []
@@ -279,6 +315,8 @@ def filter_reason(
     tld = domain_of(url).rsplit(".", 1)[-1]
     if blocked_tlds and tld in blocked_tlds:
         return f"blocked top-level domain (.{tld})"
+    if ukrainian_only and not include_domains and (reason := russian_page_reason(url)):
+        return reason
     if non_article_domains and domain_matches(url, non_article_domains):
         return "video/social media page, not an article"
     if include_domains and not domain_matches(url, include_domains):

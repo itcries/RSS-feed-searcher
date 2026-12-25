@@ -9,7 +9,13 @@ from sqlmodel import Session, col, select
 
 from contentfetch.app.state import engine
 from contentfetch.app.ui import progress_panel, search_label, searxng_warning, wait_briefly
-from contentfetch.config import ALL_FORMATS, FORMAT_LABELS, get_config, get_secrets
+from contentfetch.config import (
+    ALL_FORMATS,
+    FORMAT_LABELS,
+    MAX_MIN_WORDS,
+    get_config,
+    get_secrets,
+)
 from contentfetch.core.jobs.queue import enqueue
 from contentfetch.core.pipeline import create_search
 from contentfetch.core.search import available_providers
@@ -91,7 +97,11 @@ with st.form("new_search", border=True):
     )
     c4, c5, c6 = st.columns(3)
     max_articles = c4.number_input("Articles to save", 1, 500, d.max_articles)
-    min_words = c5.number_input("Minimum article length (words)", 0, 20_000, d.min_words, step=50)
+    min_words = c5.number_input(
+        "Skip pages shorter than (words)", 0, MAX_MIN_WORDS, min(d.min_words, MAX_MIN_WORDS), step=50,
+        help="Length of the pages to read, not of your article (that is set on the Write page). "
+        "Keep it low: short lawyers' pages often answer best.",
+    )  # fmt: skip
     providers = available_providers(get_secrets())
     provider = c6.selectbox(
         "Search provider",

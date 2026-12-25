@@ -11,6 +11,7 @@ from contentfetch.app.state import engine
 from contentfetch.app.ui import open_in_finder
 from contentfetch.config import get_config, get_secrets
 from contentfetch.core.write import freshness
+from contentfetch.core.write.answers import focus_brief
 from contentfetch.core.write.brief import build_brief
 from contentfetch.core.write.claude import MODELS, ArticleStream, WriterError, make_client
 from contentfetch.core.write.drafts import article_sources, delete_draft, save_draft
@@ -134,14 +135,13 @@ def rewrite_box(d: Draft, search: Search) -> None:
         st.warning("Write at least one comment.")
         return
     if chat or go:
-        brief = (
-            build_brief(d.keyword, article_sources(engine(), d.source_ids))
-            if with_sources
-            else None
-        )
+        brief = None
+        if with_sources:
+            brief = build_brief(d.keyword, article_sources(engine(), d.source_ids))
+            # The comments say what new facts are needed: look for answers to them too.
+            focus_brief(brief, [*d.seo_keys, comments], cfg.writer.answer_words, cfg.rank)
         system = build_revision_prompt(d.language, cfg.writer.meta, with_sources)
-        user = build_revision_message(_article_with_meta(d), comments, brief,
-                                      cfg.writer.max_words_per_source)  # fmt: skip
+        user = build_revision_message(_article_with_meta(d), comments, brief)
         if go:
             _run_new_version(d, search, system, user, comments=comments,
                              info="Claude is rewriting the article. This usually takes 1–2 minutes.")  # fmt: skip

@@ -302,3 +302,12 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - `parse_keys` cleans pasted lists; `missing_keys` checks the finished prompt; the page warns when keys changed after the prompt was made and when there are more than one key per 100 words.
 - `key_usage` counts exact and diluted uses per sentence and is shown after saving and in the SEO checklist. All extra keys must be used to pass (was 70%, and words scattered over the whole text counted).
 - Exact matches are required (2026-12-23, user's decision): a key such as «оскарження 130 стаття» is a real query and must appear word for word at least once. A diluted form no longer replaces it, in the prompt or in the checklist.
+
+## Answers instead of whole sources, only Ukraine (2026-12-25)
+- Found on a real prompt: half of it was the Russian Wikipedia (mobilisation in the Russian Empire). Causes: the search had a 1500-word page minimum, which dropped about 45 good Ukrainian pages and left 6; the .ru block does not cover ru.wikipedia.org; the first 1000 words of each source were pasted whatever they said.
+- Whole source texts no longer go into any prompt. `write/answers.py` cuts pages into passages of up to 55 words, compares them with the main key, SEO keys and Search Console queries (embeddings, words without them), and keeps the best answers without repeats: at most 4 per page and 700 words in total (`writer.answer_words`, replaces `max_words_per_source`). Questions, subtopics and terms are filtered the same way.
+- `russian_page_reason` drops Russian sites, Russian editions (`ru.*`) and pages on Russian law; Wikipedia is in `rank.blocked_domains`. Both also apply to pages gathered earlier (Write page, content plan).
+- Search queries ask questions («що робити», «строки», «судова практика», «які документи потрібні»); Russian ones always name Ukraine. A secondary key of 2+ words is its own query.
+- The page length minimum is capped at 500 words (`MAX_MIN_WORDS`), also for old searches: it is not the length of our article.
+- Pages in the article's language are ticked first, then by rank.
+- The prompt starts with «відповідь на запитання, а не текст навколо ключа» (every sentence must answer the query), then «Сутності навколо ключів» and «Лише Україна».

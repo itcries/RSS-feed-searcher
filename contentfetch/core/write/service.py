@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from contentfetch.config import AppConfig
+from contentfetch.core.discovery import russian_page_reason
 from contentfetch.core.sites import (
     KIND_LABEL,
     _topic_stems,
@@ -18,6 +19,8 @@ from contentfetch.core.sites import (
     relevant_cases,
     site_pages,
 )
+from contentfetch.core.urls import domain_matches
+from contentfetch.core.write.answers import focus_brief
 from contentfetch.core.write.brief import Brief, build_brief
 from contentfetch.core.write.claude import ArticleStream, WriterError, WriteResult, make_client
 from contentfetch.core.write.drafts import article_sources, save_draft
@@ -70,15 +73,36 @@ def other_topics(engine: Engine, keyword: str, text: str, limit: int = 6) -> lis
     return [n for _, n in scored[:limit]]
 
 
-def best_sources(engine: Engine, search_id: int, n: int = 5, min_score: float = 30) -> list[int]:
+def off_country(a: Article) -> str | None:
+    """Why an already gathered page may not be used: Russian, or an encyclopaedia.
+
+    New searches skip such pages; this covers the ones gathered before.
+    """
+    url = a.final_url or a.url
+    if domain_matches(url, ["wikipedia.org"]):
+        return "encyclopaedia"
+    return russian_page_reason(url, f"{a.title}\n{a.text}")
+
+
+def pick_sources(
+    arts: Sequence[Article], language: str, n: int = 8, min_score: float = 30
+) -> list[int]:
+    """Ids of the pages to take answers from: the article's language first, then by rank."""
+    usable = [a for a in arts if a.id is not None and not off_country(a)]
+    good = [a for a in usable if a.score >= min_score] or usable
+    good.sort(key=lambda a: a.language != language)  # stable: the rank order stays
+    return [a.id for a in good if a.id is not None][:n]
+
+
+def best_sources(engine: Engine, search_id: int, n: int = 8, min_score: float = 30) -> list[int]:
     with Session(engine) as s:
+        search = s.get(Search, search_id)
         arts = s.exec(
             select(Article)
             .where(Article.search_id == search_id, col(Article.duplicate_of).is_(None))
             .order_by(col(Article.rank))
         ).all()
-    good = [a.id for a in arts if a.id is not None and a.score >= min_score]
-    return (good or [a.id for a in arts if a.id is not None])[:n]
+    return pick_sources(arts, search.language if search else "uk", n, min_score)
 
 
 NO_MATCHING_CASES = (
@@ -164,16 +188,17 @@ def write_draft(
                 .where(Article.search_id == search.id, col(Article.duplicate_of).is_(None))
                 .order_by(col(Article.rank))
             ).all()
-            if a.id is not None
+            if a.id is not None and not off_country(a)
         ]
     serp = article_sources(engine, all_ids)
     by_url = {x.url: x for x in serp}
     brief = build_brief(keyword, [by_url.get(x.url, x) for x in sources], serp=serp or None)
+    focus_brief(brief, seo_keys, cfg.writer.answer_words, cfg.rank)
     opts = options_for(engine, cfg, brief, keyword, language, seo_keys, template_name)
     stream = ArticleStream(
         make_client(api_key), model=cfg.writer.model, effort=cfg.writer.effort,
         max_tokens=cfg.writer.max_tokens, system=build_system_prompt(opts),
-        user=build_user_message(brief, cfg.writer.max_words_per_source),
+        user=build_user_message(brief),
         research=opts.research, max_searches=opts.max_searches,
     )  # fmt: skip
     for chunk in stream:

@@ -99,7 +99,8 @@ rank:
     depth: 12.0
     metadata: 8.0
   trusted_domains: {}
-  blocked_domains: []
+  blocked_domains:
+  - wikipedia.org
   ukrainian_site_bonus: 5.0
 save:
   on_conflict: suffix
@@ -111,7 +112,7 @@ writer:
   effort: medium
   max_tokens: 32000
   max_sources: 8
-  max_words_per_source: 1500
+  answer_words: 700
   max_overlap_percent: 8.0
   research: true
   max_searches: 5
@@ -327,23 +328,18 @@ site:
 query_templates:
   uk:
   - '{kw}'
+  - '{kw} що робити'
+  - '{kw} строки'
+  - '{kw} судова практика'
+  - '{kw} які документи потрібні'
+  - '{kw} порядок дій'
+  - '{kw} роз’яснення адвоката'
   - що таке {kw}
-  - як {kw}
-  - '{kw} поради'
-  - '{kw} інструкція'
-  - '{kw} огляд'
-  - '{kw} в Україні'
-  - '{kw} посібник'
-  - '{kw} пояснення'
   ru:
-  - '{kw}'
-  - что такое {kw}
-  - как {kw}
-  - '{kw} советы'
-  - '{kw} инструкция'
-  - '{kw} обзор'
   - '{kw} в Украине'
-  - '{kw} руководство'
+  - '{kw} что делать Украина'
+  - '{kw} судебная практика Украина'
+  - '{kw} сроки Украина'
   en:
   - '{kw}'
   - '{kw} guide'

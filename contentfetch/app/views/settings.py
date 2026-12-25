@@ -18,6 +18,7 @@ from contentfetch.config import (
     ALL_FORMATS,
     ENV_PATH,
     FORMAT_LABELS,
+    MAX_MIN_WORDS,
     PromptTemplate,
     config_path,
     get_config,
@@ -184,7 +185,13 @@ with tabs[2]:
                                  index=["any", "year", "month", "week"].index(d.date_filter))  # fmt: skip
     c1, c2 = st.columns(2)
     d.max_articles = c1.number_input("Default articles to save", 1, 500, d.max_articles)
-    d.min_words = c2.number_input("Default minimum words", 0, 20_000, d.min_words, step=50)
+    d.min_words = c2.number_input(
+        "Skip pages shorter than (words)",
+        0,
+        MAX_MIN_WORDS,
+        min(d.min_words, MAX_MIN_WORDS),
+        step=50,
+    )
     fmt_options: list[Any] = list(ALL_FORMATS)
     d.formats = st.multiselect("Default formats", fmt_options, default=list(d.formats),
                                format_func=lambda f: FORMAT_LABELS[f])  # fmt: skip
@@ -377,13 +384,10 @@ with tabs[6]:
         float(wr.max_overlap_percent), step=1.0,
     )  # fmt: skip
     wr.max_tokens = c3.number_input("Max output tokens", 2000, 128000, wr.max_tokens, step=1000)
-    wr.max_words_per_source = st.number_input(
-        "Words used from each source (0 = whole text; lower = cheaper)",
-        0,
-        20000,
-        wr.max_words_per_source,
-        step=250,
-    )
+    wr.answer_words = st.number_input(
+        "Short answers from all sources together (words; whole articles are never sent)",
+        100, 3000, wr.answer_words, step=100,
+    )  # fmt: skip
     c1, c2 = st.columns([3, 1])
     wr.research = c1.checkbox(
         "Research the topic on the web by default (Claude checks facts and finds newer info)",

@@ -15,10 +15,11 @@ from sqlmodel import Session, col, select
 from contentfetch.app.drafts_ui import VERDICT, key_table, render_draft
 from contentfetch.app.state import engine
 from contentfetch.app.ui import pick_search
-from contentfetch.config import get_config, get_secrets
+from contentfetch.config import MAX_MIN_WORDS, get_config, get_secrets
 from contentfetch.core.gsc import Gsc, GscError, prompt_queries, ranking_page, site_queries
 from contentfetch.core.keywords import saved_keywords
 from contentfetch.core.sites import existing_articles, page_kind, site_pages, sync_site
+from contentfetch.core.write.answers import focus_brief
 from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
     MODELS,
@@ -46,7 +47,9 @@ from contentfetch.core.write.prompts import (
 from contentfetch.core.write.service import (
     cases_for,
     internal_links,
+    off_country,
     other_topics,
+    pick_sources,
     read_our_page,
 )
 from contentfetch.db.models import Article, Draft, Search, SearchStatus
@@ -80,6 +83,9 @@ with Session(engine()) as s:
             .order_by(col(Article.rank))
         ).all()
     )
+# Pages about Russia and encyclopaedias never become material (older searches still have them).
+dropped = [(a, why) for a in arts if (why := off_country(a))]
+arts = [a for a in arts if a.id not in {d.id for d, _ in dropped}]
 drafts = list_drafts(engine(), sid)
 
 tab_new, tab_drafts = st.tabs(["New article", f"Drafts ({len(drafts)})"])
@@ -148,11 +154,20 @@ def _new_article(search: Search, sid: int) -> None:
         return
 
     st.subheader("1. Sources")
-    default_n = min(5, cfg.writer.max_sources)
+    if dropped:
+        st.caption("🚫 Not used (only pages about Ukraine that answer the query): "
+                   + "; ".join(f"{a.title} — {why}" for a, why in dropped))  # fmt: skip
+    if search.min_words > MAX_MIN_WORDS:
+        st.warning(
+            f"This search skipped every page shorter than {search.min_words} words, so most "
+            "Ukrainian pages on the topic are missing. Run it again on **Find Sources**: the "
+            f"limit is now at most {MAX_MIN_WORDS} words."
+        )
+    ticked = set(pick_sources(arts, search.language, min(8, cfg.writer.max_sources)))
     df = pd.DataFrame(
         [
             {
-                "use": i < default_n,
+                "use": a.id in ticked,
                 "rank": a.rank,
                 "score": round(a.score, 1),
                 "title": a.title,
@@ -161,7 +176,7 @@ def _new_article(search: Search, sid: int) -> None:
                 "words": a.word_count,
                 "id": a.id,
             }
-            for i, a in enumerate(arts)
+            for a in arts
         ]
     )
     edited = st.data_editor(
@@ -186,9 +201,9 @@ def _new_article(search: Search, sid: int) -> None:
         st.info("Tick at least one article to use as material.")
         return
     st.caption(
-        f"{len(chosen_ids)} sources selected. 4–5 of the best usually work best: Claude gets "
-        f"their full text, and the brief analyses all {len(arts)} pages the search found "
-        "(what everyone covers and what is missing)."
+        f"{len(chosen_ids)} sources selected. Claude does not get their texts, only the short "
+        "passages that answer your keyword and SEO keys; the more good pages, the better the "
+        f"choice. Questions and subtopics come from all {len(arts)} pages the search found."
     )
 
     sources = article_sources(engine(), chosen_ids)
@@ -418,11 +433,10 @@ def _new_article(search: Search, sid: int) -> None:
         c1, c2 = st.columns([3, 1])
         add_sources = c1.checkbox("Add a list of sources at the end", value=False,
                                   key=f"write-addsrc-{sid}")  # fmt: skip
-        per_source = c2.number_input(
-            "Words used per source", 0, 20000, min(1000, wr.max_words_per_source or 1000),
-            step=250, key=f"write-wps-{sid}",
-            help="Each source is cut at a paragraph end after this many words (0 = whole "
-            "text). Fewer words = shorter, cheaper prompt.",
+        answer_words = c2.number_input(
+            "Words of answers", 100, 3000, wr.answer_words, step=100, key=f"write-answers-{sid}",
+            help="All sources together: only the passages that answer the query go into the "
+            "prompt, up to this many words.",
         )  # fmt: skip
         # A flag, not the button's value: leaving the keys field also reruns the page, and that
         # rerun would interrupt the creation and lose the click.
@@ -463,6 +477,8 @@ def _new_article(search: Search, sid: int) -> None:
         brief = build_brief(
             keyword or search.primary_keyword, [by_url.get(x.url, x) for x in sources], serp=serp
         )
+        with st.spinner("Looking for the answers in the sources…"):
+            focus_brief(brief, [*seo_keys, *gsc_pick], int(answer_words), cfg.rank)
         topic_text = (
             f"{keyword} {' '.join(seo_keys)} "
             + " ".join(i.heading for i in brief.outline[:10])
@@ -496,12 +512,12 @@ def _new_article(search: Search, sid: int) -> None:
         )  # fmt: skip
         st.session_state[key] = {
             "chosen_ids": list(chosen_ids), "sources": sources, "brief": brief, "links": links,
-            "system": system, "user": build_user_message(brief, int(per_source), our_text, update_url),
+            "system": system, "user": build_user_message(brief, our_text, update_url),
             "neighbours": neighbours, "update_url": update_url,
             "language": language, "tpl_name": tpl_name, "keyword": keyword, "words": int(words),
             "gsc_queries": gsc_pick, "seo_keys": seo_keys, "notes": notes, "angle": angle, "research": research,
             "max_searches": int(max_searches), "cases": bool(cases.strip()),
-            "author": bool(author.strip()), "per_source": int(per_source),
+            "author": bool(author.strip()), "answer_words": sum(len(f.text.split()) for f in brief.answers),
             "at": __import__("datetime").datetime.now().strftime("%H:%M:%S"),
         }  # fmt: skip
         st.session_state[create_key] = False
@@ -514,10 +530,17 @@ def _new_article(search: Search, sid: int) -> None:
         st.warning("The selected sources changed after the prompt was created. Press "
                    "**✅ Create the prompt** again.")  # fmt: skip
         return
+    brief_now = p["brief"]
+    if p["answer_words"] < 200:
+        st.warning(
+            "The sources have few direct answers to these keys. Tick more pages, run a new "
+            "search, or let Claude search the web (it is told to look for the missing answers)."
+        )
     st.success(
         f"Prompt created at {p['at']} · {cfg.languages.get(p['language'], p['language'])} · "
         f"{p['tpl_name']} · ≈{p['words']} words · keyword «{p['keyword']}» · "
-        f"{len(p['seo_keys'])} SEO keys · {len(p['chosen_ids'])} sources × ≤{p['per_source'] or '∞'} words · "
+        f"{len(p['seo_keys'])} SEO keys · {len(brief_now.answers)} answers from {len({f.n for f in brief_now.answers})} "
+        f"pages ({p['answer_words']} words) · "
         f"cases: {'yes' if p['cases'] else 'no'} · author: {'yes' if p['author'] else 'no'} · "
         f"notes: {'yes' if p['notes'].strip() else 'no'} · angle: {'yes' if p['angle'].strip() else 'no'} · "
         f"research: {'yes' if p['research'] else 'no'}"
@@ -531,7 +554,7 @@ def _new_article(search: Search, sid: int) -> None:
     seo_keys, notes, angle = p["seo_keys"], p["notes"], p["angle"]
     research, max_searches = p["research"], p["max_searches"]
 
-    with st.expander("📋 Content brief (no AI, part of the prompt)"):
+    with st.expander("📋 Brief: questions and answers found in the sources (part of the prompt)"):
         brief_md = render_brief(brief)
         st.markdown(brief_md)
         st.download_button("Download brief (.md)", brief_md, file_name="brief.md",
@@ -585,7 +608,7 @@ def _new_article(search: Search, sid: int) -> None:
         price = f"${cost_usd(model, in_tok, out_tok):.2f}"
     st.caption(
         f"Model: {MODELS.get(model, (model,))[0]} · about {in_tok:,} input tokens · "
-        f"estimated cost ≈ {price}. Cheaper: fewer sources, fewer words per source, research "
+        f"estimated cost ≈ {price}. Cheaper: fewer words of answers, research "
         "off, or Sonnet/Haiku in Settings → Writing."
     )
 

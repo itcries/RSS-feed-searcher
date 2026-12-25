@@ -60,7 +60,7 @@ def test_brief_outline_gaps_questions_facts() -> None:
     assert "помел" in brief.key_terms and "кава" not in brief.key_terms  # keyword left out
     assert 600 <= brief.target_words <= 3000
     md = render_brief(brief)
-    assert "[1], [2]" in md and "https://site2.ua/a" in md
+    assert "Який помел потрібен для турки" in md and "https://site2.ua/a" in md
 
 
 def test_originality_flags_copies_and_passes_rewrites() -> None:
@@ -106,7 +106,7 @@ def test_prompt_contains_rules_template_and_sources() -> None:
     assert "«Коротко о главном»" in sys_ru
     assert "Meta title" not in sys_ru and "Часті питання" not in sys_ru
     user = build_user_message(brief)
-    assert user.count("<source ") == 2 and 'url="https://site1.ua/a"' in user
+    assert "<source" not in user and TEXT_A not in user  # whole articles are never sent
     assert "<brief>" in user and user.rstrip().endswith("Напиши статтю.")
 
 
@@ -349,22 +349,7 @@ def test_prompt_research_and_angle_sections() -> None:
     assert "Як наша компанія допоможе" not in plain  # no company description, no section
 
 
-def test_shorten_sources_and_cache_pricing() -> None:
-    from contentfetch.core.write.prompts import shorten
-
-    md = (
-        "Перший абзац [посилання](https://x.ua/very/long?url=1) ![img](https://x.ua/a.webp)\n\n"
-        + ("слово " * 50 + "\n\n") * 4
-    )
-    short = shorten(md, 60)
-    assert "https://" not in short and "посилання" in short
-    assert short.endswith("[… the rest of this source is left out]")
-    assert len(short.split()) < 80
-    assert "left out" not in shorten("короткий текст", 1500)
-    assert shorten(md, 0).count("слово") == 200  # 0 = whole text (links still removed)
-    brief = build_brief("кава", [_src(1, TEXT_A, [])])
-    brief.sources[0].markdown = md
-    assert "left out" in build_user_message(brief, 60)
+def test_cache_pricing() -> None:
     # Sonnet: 100k cached reads cost 5 % of input; a cache write costs 125 %.
     assert cost_usd("claude-sonnet-5-5", 0, 0, cache_read=100_000) == 0.01
     assert cost_usd("claude-sonnet-5-5", 0, 0, cache_write=100_000) == 0.25
@@ -390,10 +375,10 @@ def test_revision_prompt_and_message() -> None:
     assert "з джерел нижче" in p_src and "Meta title" not in p_src
     m = build_revision_message("# Стаття\n\nТекст", "Скороти вступ")
     assert "<article>" in m and "<comments>\nСкороти вступ\n</comments>" in m
-    assert "<sources>" not in m
+    assert "<brief>" not in m
     brief = build_brief("кава", [_src(1, TEXT_A, [])])
-    m2 = build_revision_message("# Стаття", "Додай факти", brief, 1500)
-    assert "<sources>" in m2 and "Напиши статтю." not in m2
+    m2 = build_revision_message("# Стаття", "Додай факти", brief)
+    assert "<brief>" in m2 and "Напиши статтю." not in m2
     assert m2.rstrip().endswith("Перепиши статтю відповідно до коментарів.")
 
 
@@ -413,11 +398,9 @@ def test_chat_prompt_combines_rules_and_material() -> None:
     brief = build_brief("кава", [_src(1, TEXT_A, [])])
     system = build_system_prompt(PromptOptions(language="uk", keyword="кава", template="",
                                                words=900, add_sources=False))  # fmt: skip
-    p = build_chat_prompt(system, build_user_message(brief, 100))
+    p = build_chat_prompt(system, build_user_message(brief))
     assert p.startswith("Нижче — матеріали") and "<instructions>" in p and "</instructions>" in p
-    assert (
-        "«Коротко про головне»" in p and "<source " in p and p.rstrip().endswith("Напиши статтю.")
-    )
+    assert "«Коротко про головне»" in p and "<brief>" in p and p.rstrip().endswith("Напиши статтю.")
 
 
 def test_style_examples_in_prompt() -> None:

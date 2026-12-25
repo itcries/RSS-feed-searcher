@@ -17,12 +17,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
 
-from contentfetch.config import AppConfig, Secrets
+from contentfetch.config import MAX_MIN_WORDS, AppConfig, Secrets
 from contentfetch.core.discovery import (
     custom_query_plan,
     discover,
     is_ukrainian_site,
     plan_queries,
+    russian_page_reason,
     ukrainian_page_reason,
 )
 from contentfetch.core.extract.checks import (
@@ -312,6 +313,8 @@ async def _process_candidate(
     write_lock: asyncio.Lock,
 ) -> None:
     assert cand.id is not None and search.id is not None
+    # A short page often answers best: a high limit once dropped 45 good pages of 51.
+    min_words = min(search.min_words, MAX_MIN_WORDS)
     result = await fetcher.fetch(cand.url)
     if not result.ok:
         _skip(engine, cand.id, "fetch", result.skip_reason or "fetch failed")
@@ -332,7 +335,7 @@ async def _process_candidate(
             _skip(engine, cand.id, "extract", reason)
             return
         ex = await asyncio.to_thread(extract_article, page_html, result.final_url)
-        too_thin = ex is None or ex.word_count < max(search.min_words, 50)
+        too_thin = ex is None or ex.word_count < max(min_words, 50)
         if too_thin and cfg.fetch.use_playwright:
             rendered = await _render_js(result.final_url, cfg)
             if rendered:
@@ -349,7 +352,7 @@ async def _process_candidate(
         if reason:
             _skip(engine, cand.id, "extract", reason)
             return
-    if ex.word_count < search.min_words:
+    if ex.word_count < min_words:
         if page_html and has_paywall_marker(page_html):
             _skip(engine, cand.id, "extract", "paywalled (only a teaser is public); not bypassed")
         else:
@@ -357,7 +360,7 @@ async def _process_candidate(
                 engine,
                 cand.id,
                 "extract",
-                f"too short ({ex.word_count} words < {search.min_words})",
+                f"too short ({ex.word_count} words < {min_words})",
             )
         return
     reason = language_reason(ex.language, accepted_languages(search))
@@ -368,6 +371,11 @@ async def _process_candidate(
     if reason:
         _skip(engine, cand.id, "extract", reason)
         return
+    if search.ukrainian_only and not search.include_domains:
+        reason = russian_page_reason(result.final_url, f"{ex.title}\n{ex.text}")
+        if reason:
+            _skip(engine, cand.id, "extract", reason)
+            return
     if (
         search.ukrainian_only
         and not search.include_domains

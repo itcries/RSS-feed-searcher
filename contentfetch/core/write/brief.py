@@ -92,6 +92,16 @@ class OutlineItem:
 
 
 @dataclass
+class Fact:
+    """A short passage that answers the query, with the number of the page it comes from."""
+
+    text: str
+    n: int
+    heading: str = ""
+    score: float = 0.0
+
+
+@dataclass
 class Brief:
     keyword: str
     sources: list[Source]
@@ -104,6 +114,7 @@ class Brief:
     # Phrases (2–3 words) several sources use: LSI / semantically related wording.
     lsi_phrases: list[str] = field(default_factory=list)
     serp_pages: int = 0  # pages the analysis covers (more than ``sources`` when the SERP is used)
+    answers: list[Fact] = field(default_factory=list)  # filled by ``answers.focus_brief``
 
 
 def _words(text: str) -> list[str]:
@@ -286,10 +297,10 @@ def _lsi_phrases(sources: list[Source], keyword: str, limit: int = 20) -> list[s
 
 
 def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None = None) -> Brief:
-    """Brief for ``sources`` (sent to Claude in full).
+    """Brief for ``sources``; ``answers.focus_brief`` then keeps only what answers the query.
 
     With ``serp`` (every page the search found, same numbering), the outline, gaps, questions,
-    facts and phrases describe the whole search results, not only the pages sent in full.
+    facts and phrases describe the whole search results, not only the chosen pages.
     """
     pages = serp or sources
     outline = _cluster_headings(pages)
@@ -310,41 +321,28 @@ def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None =
     )
 
 
-def _refs(ns: list[int]) -> str:
-    return ", ".join(f"[{n}]" for n in ns)
-
-
 def render_brief(brief: Brief) -> str:
-    """The brief as Markdown (shown on the Write page and sent to Claude)."""
-    out = [f"# Content brief: {brief.keyword}", ""]
-    if brief.serp_pages > len(brief.sources):
-        out.append(
-            f"Search results analysed: {brief.serp_pages} pages · sent in full: "
-            f"{len(brief.sources)} (listed at the end; other [n] are pages from the search "
-            f"results) · suggested length: ~{brief.target_words} words"
-        )
-    else:
-        out.append(f"Sources: {len(brief.sources)} · suggested length: ~{brief.target_words} words")
-    out.append("")
-    out.append("## Sections most sources cover")
-    out += [f"- {i.heading} ({_refs(i.sources)})" for i in brief.outline] or ["- (none shared)"]
-    if brief.gaps:
-        out += ["", "## Covered by only one source (possible extra value)"]
-        out += [f"- {i.heading} ({_refs(i.sources)})" for i in brief.gaps]
+    """The brief as Markdown (shown on the Write page and sent to Claude): never whole texts."""
+    out = [f"# Бриф: {brief.keyword}"]
     if brief.questions:
-        out += ["", "## Questions readers ask"]
-        out += [f"- {q} ([{n}])" for q, n in brief.questions]
-    if brief.facts:
-        out += ["", "## Facts and numbers (check before publishing)"]
-        out += [f"- {f} ([{n}])" for f, n in brief.facts]
+        out += ["", "## Питання, які ставлять читачі"]
+        out += [f"- {q}" for q, _ in brief.questions]
+    if brief.outline:
+        out += ["", "## Підтеми, які є в більшості сторінок топу"]
+        out += [f"- {i.heading}" for i in brief.outline]
+    if brief.gaps:
+        out += ["", "## Підтеми лише в одного (можлива додаткова цінність)"]
+        out += [f"- {i.heading}" for i in brief.gaps]
+    if brief.answers:
+        out += ["", "## Відповіді зі сторінок топу (перевір перед використанням)"]
+        out += [f"- {f.text} [{f.n}]" for f in brief.answers]
     if brief.lsi_phrases:
-        out += ["", "## Related phrases (LSI) several sources use", ", ".join(brief.lsi_phrases)]
-    if brief.key_terms:
-        out += ["", "## Terms most sources use", ", ".join(brief.key_terms)]
-    out += ["", "## Sources"]
-    for s in brief.sources:
-        meta = " · ".join(
-            x for x in (s.site_name or s.domain, s.language or "", f"{s.word_count} words") if x
-        )
-        out.append(f"{s.n}. [{s.title}]({s.url}) ({meta})")
+        out += ["", "## Сутності й терміни теми", ", ".join(brief.lsi_phrases)]
+    used = {f.n for f in brief.answers}
+    pages = [s for s in brief.sources if s.n in used or not used]
+    if pages:
+        out += ["", "## Звідки відповіді"]
+        for s in pages:
+            when = f", {s.published.isoformat()}" if s.published else ""
+            out.append(f"[{s.n}] {s.title} — {s.url}{when}")
     return "\n".join(out) + "\n"
