@@ -194,6 +194,16 @@ def _auto_difficulty() -> None:
 _auto_difficulty()
 
 
+# Streamlit fades everything on the page while it re-runs. Here it re-runs by itself during the
+# background check, so the fade made the page blink and hard to read.
+st.html(
+    """<style>
+    [data-testid="stElementContainer"][data-stale="true"],
+    [data-testid="stTab"]:not([data-disabled]) { opacity: 1 !important; transition: none !important; }
+    </style>"""
+)
+
+
 @st.fragment(run_every=3)
 def _difficulty_progress() -> None:
     _auto_difficulty()
