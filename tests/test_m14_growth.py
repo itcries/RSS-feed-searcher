@@ -911,7 +911,13 @@ def test_prompt_images_with_alt_and_no_dates():
     o = PromptOptions(language="uk", keyword="оскарження 130", template="", words=1500,
                       add_sources=False, images=True, image_style="світлий фон, синій акцент")  # fmt: skip
     p = build_system_prompt(o)
-    assert "## Зображення (2–3" in p and "шапка" in p and "Alt — українською" in p
+    assert "## Зображення (3 штуки, WEBP" in p and "hero (шапка)" in p and "Alt обов'язковий" in p
+    assert (
+        "SVG чи PNG замість WEBP не" in p and "щоразу унікальні" in p and "2–3 зображення" not in p
+    )
+    assert "по одному різному додатковому ключу" not in p  # no extra keys here
+    o.seo_keys = ["позбавлення прав", "апеляція 130"]
+    assert "по одному різному додатковому ключу слово в слово" in build_system_prompt(o)
     assert "жодних дат" in p and "синій акцент" in p and "## Промпти для зображень" in p
     assert "## Зображення" not in build_system_prompt(PromptOptions(
         language="uk", keyword="x", template="", words=800, add_sources=False))  # fmt: skip

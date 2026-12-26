@@ -421,7 +421,7 @@ with tabs[6]:
         wr.ai_search,
     )
     wr.images = st.checkbox(
-        "Ask Claude for 2–3 images (header + infographic or topical scene) with alt text",
+        "Ask Claude for 3 WEBP images (hero + 2 infographics or illustrations) with keys in the alt",
         wr.images,
     )
     wr.image_style = st.text_area("Our image style (colours, photo vs. infographic look)",

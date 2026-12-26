@@ -317,3 +317,9 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 
 ## «Коротко про головне» = facts that answer real queries (2026-12-25)
 - The first 3 points are ready facts, each answering a question people ask in Google or an LLM (brief questions, keys, Search Console, «Люди також питають»); general advice does not count. Then our practice and the call to act, as before. Limits grew to 18 words a point and 80 words in all (the check allows 90), so that facts fit next to those two points.
+
+## Three WEBP images: hero + two (2026-12-26)
+- Replaces the "2–3 images" rules of 2026-12-18. Every article gets exactly 3: a hero before the H1 and two in different sections (infographic or unique illustration, at least one infographic).
+- Only WEBP. Claude makes the files in the chat when it can run code there; SVG or PNG is not accepted. Otherwise it prints prompts for an image generator and must not claim that it made files.
+- Alt: the main key word for word in the hero, a different extra key word for word in each of the other two. A key in an alt doesn't replace the key in the text.
+- The default style now describes the site's real covers (light blue or navy and gold, headline on the left, object on the right). Same style, but a new composition for every article. No logo: a redrawn one would be wrong, so the firm adds its own.
