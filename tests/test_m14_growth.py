@@ -905,16 +905,17 @@ def test_prompt_key_report_professional_takeaways_and_comparison_table():
 
 
 def test_prompt_images_with_alt_and_no_dates():
+    from contentfetch.config import WriterConfig
     from contentfetch.core.write.drafts import split_key_report, split_title
     from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
 
     o = PromptOptions(language="uk", keyword="оскарження 130", template="", words=1500,
                       add_sources=False, images=True, image_style="світлий фон, синій акцент")  # fmt: skip
     p = build_system_prompt(o)
-    assert "## Зображення (3 штуки, WEBP" in p and "hero (шапка)" in p and "Alt обов'язковий" in p
-    assert (
-        "SVG чи PNG замість WEBP не" in p and "щоразу унікальні" in p and "2–3 зображення" not in p
-    )
+    assert "## Зображення (3 штуки, WEBP" in p and "Зображення 1 — шапка" in p
+    assert "Alt обов'язковий" in p and "Не використовуй генератор зображень" in p
+    assert "композиція щоразу нова" in p and "промпт англійською" not in p
+    assert '<svg viewBox="0 0 151 100">' in WriterConfig().image_style  # the real logo
     assert "по одному різному додатковому ключу" not in p  # no extra keys here
     o.seo_keys = ["позбавлення прав", "апеляція 130"]
     assert "по одному різному додатковому ключу слово в слово" in build_system_prompt(o)

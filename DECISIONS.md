@@ -330,3 +330,8 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - Acts link to zakon.rada.gov.ua at the first mention, case numbers to the court register. An address Claude couldn't check is left out, not guessed.
 - Practice figures must be real (cases, company text, client's notes). What is missing goes after the article into «## Дані від адвоката»: ready sentences with [N] for a lawyer to fill in. The app cuts this block from the draft like the key report. An unpublished case may be described without a link.
 - SEO check: an article that names laws must link to an official source.
+
+## Images are drawn in code, not generated (2026-12-27)
+- With the old rules Claude used an image generator and returned stock-like photos of a desk. The prompt now forbids image generators and stock photos: a cover and two infographics are drawn as HTML/SVG, captured and saved as WEBP, then checked by eye.
+- The default style is a layout spec taken from the site's own cover (1600×840) and infographic (1600×900), with the site's real logo paths, so the logo is included now and must not be redrawn. This replaces "no logo" and the ban on a gavel (the site's cover has one).
+- When a chat can't run code, Claude gives the HTML of each image instead of a prompt for a generator.
