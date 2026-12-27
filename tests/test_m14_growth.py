@@ -1008,6 +1008,8 @@ def test_prompt_citable_sentences_laws_practice_and_situations() -> None:
     assert "https://zakon.rada.gov.ua/laws/show/z1109-08" in p and "reyestr.court.gov.ua" in p
     assert "## Власна практика з цифрами" in p and "Не всі наші справи опубліковані" in p
     assert "Цифри — лише реальні" in p and "## Дані від адвоката" in p
+    assert "Чи дотримався я вимог промпту щодо написання фактів" in p  # self-check at the end
+    assert p.index("## Останній крок") > p.index("## Перед виведенням подумки перевір")
     bare = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=800,
                                              add_sources=False))  # fmt: skip
     assert "Дані від адвоката" not in bare and "Власна практика з цифрами" not in bare
