@@ -366,7 +366,7 @@ _ALIASES: list[tuple[re.Pattern[str], str]] = [
                 r"військово-лікарськ|медкомісі", re.I), "влк"),
     (re.compile(r"повістк|мобілізац|військов\w*\s+облік|рекрутинг|резерв\+?", re.I), "тцк"),
     (re.compile(r"самовільн\w*\s+залиш", re.I), "сзч"),
-    (re.compile(r"\bст\.?\s*130\b|сп.янін|алкогол|драгер|нетверез", re.I), "дтп"),
+    (re.compile(r"\bст(?:\.|атт\w*|ать\w*)?\s*130\b|\b130\s*(?:ст\b|ст\.|статт|стать|купап|куоап)|сп.янін|алкогол|драгер|нетверез", re.I), "дтп"),
     (re.compile(r"\bмфо\b|мікрокредит|позик|колектор", re.I), "кредит"),
 ]  # fmt: skip
 # Practice areas: words a topic is recognised by → the words our page titles use for that area

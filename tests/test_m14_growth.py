@@ -1029,5 +1029,7 @@ def test_prompt_role_is_a_legal_writer_of_the_topic() -> None:
     assert "юридичний райтер" in army and "військове право" in army
     assert "кредитні спори" in role("борг за кредитом мфо")
     assert "сімейні" in role("розлучення через суд")
+    for kw in ("оскарження 130 стаття", "обжалование статьи 130", "адвокат ст. 130"):
+        assert "ДТП" in role(kw), kw
     assert "теми, які веде наша компанія" in role("реєстрація тов")
     assert "юридичний райтер" not in role("кава", about="")
