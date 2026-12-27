@@ -1033,3 +1033,19 @@ def test_prompt_role_is_a_legal_writer_of_the_topic() -> None:
         assert "ДТП" in role(kw), kw
     assert "теми, які веде наша компанія" in role("реєстрація тов")
     assert "юридичний райтер" not in role("кава", about="")
+
+
+def test_prompt_beats_competitors_and_mentions_company_throughout() -> None:
+    from contentfetch.core.write.prompts import Company, PromptOptions, build_system_prompt
+
+    def prompt(about: str) -> str:
+        return build_system_prompt(PromptOptions(
+            language="uk", keyword="оскарження влк", template="", words=1200, add_sources=False,
+            company=Company(about=about)))  # fmt: skip
+
+    firm, plain = prompt("Компанія «Моє Право»"), prompt("")
+    for p in (firm, plain):
+        assert "унікальніша й експертніша за кожну сторінку топу" in p
+    assert "Згадки про нас — упродовж усього тексту" in firm
+    assert "Заслуги показуй фактами" in firm and "ще двічі" not in firm
+    assert "Згадки про нас" not in plain and "компанію згадано" not in plain

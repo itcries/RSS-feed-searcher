@@ -335,3 +335,8 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - With the old rules Claude used an image generator and returned stock-like photos of a desk. The prompt now forbids image generators and stock photos: a cover and two infographics are drawn as HTML/SVG, captured and saved as WEBP, then checked by eye.
 - The default style is a layout spec taken from the site's own cover (1600×840) and infographic (1600×900), with the site's real logo paths, so the logo is included now and must not be redrawn. This replaces "no logo" and the ban on a gavel (the site's cover has one).
 - When a chat can't run code, Claude gives the HTML of each image instead of a prompt for a generator.
+
+## Prompt: better than the top pages, the firm mentioned throughout (2026-12-27)
+- Claude compares the draft with the 2-3 strongest top pages point by point and improves the content, not the length. Competitors are never named.
+- Besides the summary, intro, own section and call to action, the firm gets 2-4 one-sentence mentions in different sections (1-2 in short articles). Each names a concrete action on that section's problem and comes after the answer. This replaces "mention us twice more".
+- Merits are shown through real case results, without self-praise or guarantees.
