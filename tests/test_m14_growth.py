@@ -993,3 +993,22 @@ def test_every_key_needs_an_exact_match():
         return next(c.ok for c in checks if c.name.startswith("Every extra"))
 
     assert ok("## Оскарження 130 стаття: строки") and not ok("Оскарження за статтею 130 можливе.")
+
+
+def test_prompt_citable_sentences_laws_practice_and_situations() -> None:
+    from contentfetch.core.write.drafts import split_key_report
+    from contentfetch.core.write.prompts import Company, PromptOptions, build_system_prompt
+
+    o = PromptOptions(language="uk", keyword="оскарження", template="", words=1800,
+                      add_sources=False, company=Company(about="Компанія «Моє Право»"))  # fmt: skip
+    p = build_system_prompt(o)
+    assert "щоб ШІ міг процитувати його окремо" in p and "Штраф може бути чималим" in p
+    assert "## Конкретні ситуації читача" in p and "Починай розділ із відповіді" in p
+    assert "https://zakon.rada.gov.ua/laws/show/z1109-08" in p and "reyestr.court.gov.ua" in p
+    assert "## Власна практика з цифрами" in p and "Не всі наші справи опубліковані" in p
+    assert "Цифри — лише реальні" in p and "## Дані від адвоката" in p
+    bare = build_system_prompt(PromptOptions(language="uk", keyword="x", template="", words=800,
+                                             add_sources=False))  # fmt: skip
+    assert "Дані від адвоката" not in bare and "Власна практика з цифрами" not in bare
+    article, extra = split_key_report("# H1\n\nТекст.\n\n---\n\n## Дані від адвоката\n1. [N]")
+    assert article == "# H1\n\nТекст." and "[N]" in extra

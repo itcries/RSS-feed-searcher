@@ -72,7 +72,7 @@ def split_meta(markdown: str) -> tuple[str, str, str]:
 
 
 _KEY_REPORT = re.compile(
-    r"^\s*(?:#+\s*)?\**\s*(?:звіт по ключах|отчет по ключам|keyword report|промпти для зображень|промпты для изображений|image prompts)",
+    r"^\s*(?:#+\s*)?\**\s*(?:звіт по ключах|отчет по ключам|keyword report|промпти для зображень|промпты для изображений|image prompts|дані від адвоката|данные от адвоката)",
     re.I | re.M,
 )
 

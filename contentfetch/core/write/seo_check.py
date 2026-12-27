@@ -173,6 +173,14 @@ def check_draft(
         internal = [u for _, u in links if host and host in u]
         add(Check("Internal links (2+)", len(internal) >= 2, f"{len(internal)} links to our site", 1,
                   "Додай 2–4 внутрішні посилання на наші сторінки з природними анкорами."))  # fmt: skip
+    if re.search(r"купап|кодекс|наказ\w* .{0,40}№|закон\w* україни|закон\w* украины", md, re.I):
+        official = [
+            u for _, u in links if re.match(r"https?://(zakon\.rada|reyestr\.court)\.gov\.ua/", u)
+        ]
+        add(Check("Laws link to official sources", bool(official),
+                  f"{len(official)} link(s) to zakon.rada.gov.ua / the court register", 1,
+                  "Постав посилання на zakon.rada.gov.ua при першій згадці кожного закону чи "
+                  "наказу; номери справ — на реєстр судових рішень."))  # fmt: skip
     add(Check("Length 800+ words", words >= 800, f"{words} words", 1,
               "Розшир статтю до щонайменше 800 слів за рахунок корисної конкретики."))  # fmt: skip
     checks += ai_search_checks(md, keyword)

@@ -323,3 +323,10 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - Only WEBP. Claude makes the files in the chat when it can run code there; SVG or PNG is not accepted. Otherwise it prints prompts for an image generator and must not claim that it made files.
 - Alt: the main key word for word in the hero, a different extra key word for word in each of the other two. A key in an alt doesn't replace the key in the text.
 - The default style now describes the site's real covers (light blue or navy and gold, headline on the left, object on the right). Same style, but a new composition for every article. No logo: a redrawn one would be wrong, so the firm adds its own.
+
+## Prompt: citable sentences, official links, practice figures, situations (2026-12-27)
+- Rules with bad/good examples only. The figures of our cases are not collected into the prompt: the owner asked for requirements, and part of the cases isn't published, so they can't be checked against the site.
+- Every fact sentence must make sense when quoted alone. 2–4 sections answer a concrete situation («[what happened]: [what to do]») and start with the answer. Search Console queries at positions 5–20 come first.
+- Acts link to zakon.rada.gov.ua at the first mention, case numbers to the court register. An address Claude couldn't check is left out, not guessed.
+- Practice figures must be real (cases, company text, client's notes). What is missing goes after the article into «## Дані від адвоката»: ready sentences with [N] for a lawyer to fill in. The app cuts this block from the draft like the key report. An unpublished case may be described without a link.
+- SEO check: an article that names laws must link to an official source.

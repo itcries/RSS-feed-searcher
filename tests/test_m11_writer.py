@@ -411,8 +411,9 @@ def test_style_examples_in_prompt() -> None:
     assert "визнач інтент" in on and "не переноси шаблони" in on
     assert "однакова кількість колонок" in on
     assert "визнач інтент" not in off
-    # No topic-specific examples in the general rules.
-    for word in ("ВЛК", "ТЦК", "115 КК", "Розкладу хвороб", "аліменти"):
+    # Topic words only in the marked samples of form, not in the general rules.
+    assert "а не зі зразків" in on
+    for word in ("ТЦК", "115 КК", "Розкладу хвороб", "аліменти"):
         assert word not in on, word
 
 
