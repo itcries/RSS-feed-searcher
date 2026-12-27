@@ -1015,3 +1015,19 @@ def test_prompt_citable_sentences_laws_practice_and_situations() -> None:
     assert "Дані від адвоката" not in bare and "Власна практика з цифрами" not in bare
     article, extra = split_key_report("# H1\n\nТекст.\n\n---\n\n## Дані від адвоката\n1. [N]")
     assert article == "# H1\n\nТекст." and "[N]" in extra
+
+
+def test_prompt_role_is_a_legal_writer_of_the_topic() -> None:
+    from contentfetch.core.write.prompts import Company, PromptOptions, build_system_prompt
+
+    def role(keyword: str, about: str = "Компанія «Моє Право»") -> str:
+        return build_system_prompt(PromptOptions(
+            language="uk", keyword=keyword, template="", words=1200, add_sources=False,
+            company=Company(about=about))).split("\n", 1)[0]  # fmt: skip
+
+    army = role("звільнення з військової служби по догляду за дружиною інвалідом")
+    assert "юридичний райтер" in army and "військове право" in army
+    assert "кредитні спори" in role("борг за кредитом мфо")
+    assert "сімейні" in role("розлучення через суд")
+    assert "теми, які веде наша компанія" in role("реєстрація тов")
+    assert "юридичний райтер" not in role("кава", about="")

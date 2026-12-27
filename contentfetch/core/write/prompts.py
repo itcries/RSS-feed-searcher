@@ -102,6 +102,38 @@ def missing_keys(system: str, keyword: str, keys: list[str]) -> list[str]:
     return lost + [k for k in keys if k.casefold() not in listed | {main.casefold()}]
 
 
+# Practice area of the topic → what the writer specialises in.
+_SPECIALTY = {
+    "military": "військове право: мобілізація, ТЦК, ВЛК, відстрочки, звільнення зі служби, СЗЧ",
+    "traffic": "справи про ДТП і керування у стані спʼяніння (ст. 130 КУпАП)",
+    "credit": "кредитні спори з банками й фінансовими компаніями, виконавче провадження",
+    "family": "сімейні та спадкові справи",
+    "criminal": "кримінальні справи та захист у них",
+}
+
+
+def _role(o: PromptOptions, has_company: bool) -> str:
+    """Who Claude is: for the firm, a legal writer who specialises in the article's area."""
+    if not has_company:
+        return (
+            "Ти — досвідчений автор і редактор, який пише експертні статті для українських сайтів."
+        )
+    from contentfetch.core.sites import expand_topic, practice_area
+
+    area = practice_area(expand_topic(" ".join([o.keyword, *o.seo_keys])))
+    specialty = (
+        _SPECIALTY[area[0]] if area else "теми, які веде наша компанія (див. «Про компанію»)"
+    )
+    return (
+        "Ти — досвідчений юридичний райтер і редактор, який роками пише для українських "
+        f"юридичних компаній і спеціалізується саме на нашій тематиці. Твоя спеціалізація в цій "
+        f"статті — {specialty}. Ти знаєш, як ця процедура відбувається на практиці, які документи "
+        "потрібні, де люди помиляються й про що питають адвоката, і пояснюєш це простою мовою. Ти "
+        "райтер, а не адвокат: не приписуй собі адвокатської практики, досвід і справи — лише "
+        "нашої компанії."
+    )
+
+
 def build_system_prompt(o: PromptOptions) -> str:
     """The rules, one section per topic: each requirement is stated once."""
     lang_name, lang_rules, takeaways, sources_h = LANGUAGES.get(
@@ -118,7 +150,7 @@ def build_system_prompt(o: PromptOptions) -> str:
     lo, hi = round(o.words * 0.9 / 10) * 10, round(o.words * 1.1 / 10) * 10
 
     add(
-        "Ти — досвідчений автор і редактор, який пише експертні статті для українських сайтів. "
+        _role(o, has_company) + " "
         f"Напиши ОДНУ нову, оригінальну статтю {lang_name} на основі брифу{found} "
         f"та матеріалів компанії. Сьогодні {day}."
     )
