@@ -1059,8 +1059,7 @@ def test_prompt_requires_h3_and_unique_advice_with_report() -> None:
             language="uk", keyword="x", template="", words=words, add_sources=False))  # fmt: skip
 
     long, short = prompt(1500), prompt(700)
-    assert "H3 обовʼязкові: 5–10" in long and "H3 обовʼязкові: 2–4" in short
-    assert "Щонайменше половина H3 містить додатковий ключ" in long
+    assert "H3 обовʼязкові — 4–7" in long and "H3 обовʼязкові — 2–4" in short
     assert "встановити факт родинних відносин" in long and "проживання однією сімʼєю" in long
     assert long.index("## Звіт по ключах") < long.index("### Використані поради й приклади")
 
@@ -1075,3 +1074,44 @@ def test_seo_check_h3_and_bold_lines() -> None:
     good = checks("# ВЛК\n\n## Розділ\n\n### Перше питання?\n\nА.\n\n### Друге?\n\nБ.\n\n"
                   "## Часті питання\n\n**Чи можна оскаржити ВЛК?**\n\nТак.")  # fmt: skip
     assert good["No bold lines instead of headings"].ok and good["H3 subheadings (2+)"].ok
+
+
+def test_top_length_is_an_average_without_outliers() -> None:
+    from contentfetch.core.write.brief import top_length
+
+    assert top_length([1000, 1200, 1400, 9000, 150]) == (
+        1200,
+        3,
+    )  # a law's text and a stub left out
+    assert top_length([1000] * 10 + [3000]) == (1000, 10)  # only the first ten count
+    assert top_length([]) == (0, 0) and top_length([100]) == (0, 0)
+
+
+def test_prompt_keys_in_headings_entities_and_length_without_padding() -> None:
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    def prompt(words: int, keys: list[str], top: tuple[int, int] = (0, 0)) -> str:
+        return build_system_prompt(PromptOptions(
+            language="uk", keyword="оскарження влк", template="", words=words, add_sources=False,
+            seo_keys=keys, top_length=top))  # fmt: skip
+
+    p = prompt(1500, ["скарга на влк", "повторна влк"], (1480, 9))
+    assert "Ключі в заголовках H2–H4" in p and "Поєднуй ключі із сутностями" in p
+    assert "Кожен ключ — 2–4 рази" in p and "розбавлені" in p
+    assert "Середній обсяг статей у топі за цим запитом — близько 1480 слів" in p
+    assert "не дописуй заради обсягу" in p and "Вода — це речення" in p
+    assert "розкрий кроки, приклади й нюанси" not in p  # it invited padding
+    assert "Ключів багато для цього обсягу" in prompt(800, [f"ключ {i}" for i in range(10)])
+    assert "Середній обсяг статей у топі" not in prompt(1500, [])
+
+
+def test_seo_check_keys_in_headings_and_repeated() -> None:
+    def checks(md: str) -> dict:
+        return {c.name: c for c in check_draft(md, "оскарження влк", seo_keys=["повторна влк"])}
+
+    filler = "Комісія розглядає документи заявника. " * 40
+    good = checks(f"# Оскарження ВЛК\n\n## Повторна ВЛК: коли призначають?\n\n{filler}\n\n"
+                  "## Скільки чекати?\n\nПовторну ВЛК призначає комісія.")  # fmt: skip
+    assert good["Keys in H2–H4 (40%+)"].ok and good["Extra SEO keys used 2+ times"].ok
+    bad = checks(f"# Оскарження ВЛК\n\n## Строки\n\n{filler}\n\n## Документи\n\nТекст.")
+    assert not bad["Keys in H2–H4 (40%+)"].ok and not bad["Extra SEO keys used 2+ times"].ok

@@ -130,6 +130,13 @@ def check_draft(
     add(Check(f"H3 subheadings ({need_h3}+)", len(h3) >= need_h3, f"{len(h3)} H3", 1,
               "Розбий великі розділи H2 на логічні H3 (вужче питання, випадок, документ, етап); "
               "щонайменше половина H3 — з додатковими ключами."))  # fmt: skip
+    sub = [t for lvl, t in heads if lvl in (2, 3, 4)
+           and not any(x in t.lower() for x in TAKEAWAYS + FAQ)]  # fmt: skip
+    keyed = [t for t in sub if any(_has_key(t, k) for k in [keyword, *(seo_keys or [])])]
+    add(Check("Keys in H2–H4 (40%+)", bool(sub) and len(keyed) >= 0.4 * len(sub),
+              f"{len(keyed)} of {len(sub)} headings", 1,
+              "Додай ключі (прямо або розбавлено, щоразу інший) приблизно в половину "
+              "підзаголовків H2–H4."))  # fmt: skip
     fake = _bold_headings(md)
     add(Check("No bold lines instead of headings", not fake, "; ".join(fake)[:120] or "ok", 1,
               "Зроби ці жирні рядки справжніми підзаголовками «### …»: " + "; ".join(fake)))  # fmt: skip
@@ -172,6 +179,12 @@ def check_draft(
                   f"{len(used)} of {len(seo_keys)}", 1,
                   "Додай прямі входження ключів (слово в слово, без зміни відмінків і порядку): "
                   + "; ".join(k for k in seo_keys if k not in used)))  # fmt: skip
+        if words >= 120 * len(seo_keys):
+            once = [r["key"] for r in key_usage(md, seo_keys) if r["exact"] + r["diluted"] < 2]
+            add(Check("Extra SEO keys used 2+ times", len(once) <= 0.3 * len(seo_keys),
+                      f"{len(seo_keys) - len(once)} of {len(seo_keys)}", 1,
+                      "Вжий ще раз у розбавленій формі, в іншому розділі й поруч із сутністю "
+                      "(орган, документ, строк): " + "; ".join(once)))  # fmt: skip
     if lsi:
         used_lsi = [p for p in lsi if _has_key(md, p, 1.0)]
         add(Check("LSI phrases used", len(used_lsi) >= 0.4 * len(lsi),

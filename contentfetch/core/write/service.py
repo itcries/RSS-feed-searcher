@@ -138,6 +138,7 @@ def options_for(
         keyword=keyword,
         template=tpl.instructions if tpl else "",
         words=brief.target_words,
+        top_length=brief.top_length,
         add_sources=False,
         research=wr.research if research is None else research,
         max_searches=wr.max_searches,
