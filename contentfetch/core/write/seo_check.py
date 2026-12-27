@@ -71,6 +71,18 @@ def key_usage(md: str, keys: list[str]) -> list[dict[str, Any]]:
     return rows
 
 
+def _bold_headings(md: str) -> list[str]:
+    """Whole lines in bold that act as a subheading; questions inside the FAQ are fine."""
+    found, in_faq = [], False
+    for line in md.splitlines():
+        if head := _H.match(line):
+            if len(head.group(1)) <= 2:
+                in_faq = any(t in line.lower() for t in FAQ)
+        elif not in_faq and (m := re.fullmatch(r"\s*\*\*([^*]{8,150})\*\*\s*", line)):
+            found.append(m.group(1).strip())
+    return found
+
+
 def check_draft(
     markdown: str,
     keyword: str,
@@ -113,6 +125,14 @@ def check_draft(
               "перших 100 словах і ще 1–2 рази в тексті; решта — розбавлені форми."))  # fmt: skip
     add(Check("Headings structure", len(h2) >= 3, f"{len(h2)} H2", 1,
               "Розбий статтю на щонайменше 3 розділи H2 з конкретними підзаголовками."))  # fmt: skip
+    h3 = [t for lvl, t in heads if lvl == 3]
+    need_h3 = 2 if words < 1000 else 4
+    add(Check(f"H3 subheadings ({need_h3}+)", len(h3) >= need_h3, f"{len(h3)} H3", 1,
+              "Розбий великі розділи H2 на логічні H3 (вужче питання, випадок, документ, етап); "
+              "щонайменше половина H3 — з додатковими ключами."))  # fmt: skip
+    fake = _bold_headings(md)
+    add(Check("No bold lines instead of headings", not fake, "; ".join(fake)[:120] or "ok", 1,
+              "Зроби ці жирні рядки справжніми підзаголовками «### …»: " + "; ".join(fake)))  # fmt: skip
     low = md.lower()
     add(Check("«Коротко про головне» block", any(t in low for t in TAKEAWAYS), "", 2,
               "Додай одразу після H1 блок «Коротко про головне» з 3–5 пунктами."))  # fmt: skip

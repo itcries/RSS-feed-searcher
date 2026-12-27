@@ -340,3 +340,9 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - Claude compares the draft with the 2-3 strongest top pages point by point and improves the content, not the length. Competitors are never named.
 - Besides the summary, intro, own section and call to action, the firm gets 2-4 one-sentence mentions in different sections (1-2 in short articles). Each names a concrete action on that section's problem and comes after the answer. This replaces "mention us twice more".
 - Merits are shown through real case results, without self-praise or guarantees.
+
+## H3 with keys, unique advice, report of examples (2026-12-27)
+- 5-10 H3 per article (2-4 in short ones), at least half with an extra key, written only as `###`. The SEO check counts H3 and flags bold lines used as headings (FAQ questions excepted).
+- The site itself shows `###` as a bold paragraph: the Markdown of an article had H3, its published page and all 8 blog pages checked had none. That has to be fixed on the site; the prompt can't help there.
+- 3-5 pieces of advice on hidden obstacles (kinship to prove, unregistered marriage, wrong relative in the act). The examples show the way of thinking and must be checked for the article's own legal ground.
+- After the key report Claude lists the headings and every piece of advice and example with its origin; the app cuts it from the draft with the rest of the report.

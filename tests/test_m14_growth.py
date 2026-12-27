@@ -1049,3 +1049,29 @@ def test_prompt_beats_competitors_and_mentions_company_throughout() -> None:
     assert "Згадки про нас — упродовж усього тексту" in firm
     assert "Заслуги показуй фактами" in firm and "ще двічі" not in firm
     assert "Згадки про нас" not in plain and "компанію згадано" not in plain
+
+
+def test_prompt_requires_h3_and_unique_advice_with_report() -> None:
+    from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
+
+    def prompt(words: int) -> str:
+        return build_system_prompt(PromptOptions(
+            language="uk", keyword="x", template="", words=words, add_sources=False))  # fmt: skip
+
+    long, short = prompt(1500), prompt(700)
+    assert "H3 обовʼязкові: 5–10" in long and "H3 обовʼязкові: 2–4" in short
+    assert "Щонайменше половина H3 містить додатковий ключ" in long
+    assert "встановити факт родинних відносин" in long and "проживання однією сімʼєю" in long
+    assert long.index("## Звіт по ключах") < long.index("### Використані поради й приклади")
+
+
+def test_seo_check_h3_and_bold_lines() -> None:
+    def checks(md: str) -> dict:
+        return {c.name: c for c in check_draft(md, "влк")}
+
+    fake = checks("# ВЛК\n\n## Розділ\n\n**Що робити, якщо групи немає?**\n\nТекст.")
+    assert not fake["No bold lines instead of headings"].ok
+    assert not fake["H3 subheadings (2+)"].ok
+    good = checks("# ВЛК\n\n## Розділ\n\n### Перше питання?\n\nА.\n\n### Друге?\n\nБ.\n\n"
+                  "## Часті питання\n\n**Чи можна оскаржити ВЛК?**\n\nТак.")  # fmt: skip
+    assert good["No bold lines instead of headings"].ok and good["H3 subheadings (2+)"].ok
