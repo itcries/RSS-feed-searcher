@@ -111,7 +111,6 @@ class Brief:
     facts: list[tuple[str, int]]  # (sentence with a number, source n)
     key_terms: list[str]
     target_words: int
-    top_length: tuple[int, int] = (0, 0)  # average words of the top pages, pages counted
     # Phrases (2–3 words) several sources use: LSI / semantically related wording.
     lsi_phrases: list[str] = field(default_factory=list)
     serp_pages: int = 0  # pages the analysis covers (more than ``sources`` when the SERP is used)
@@ -297,20 +296,6 @@ def _lsi_phrases(sources: list[Source], keyword: str, limit: int = 20) -> list[s
     return [forms[k].most_common(1)[0][0] for k in out]
 
 
-def top_length(word_counts: list[int], top: int = 10) -> tuple[int, int]:
-    """(average words of the first ``top`` pages, pages counted), best page first.
-
-    Stubs and outliers (a whole law or a catalogue) would spoil an average, so pages under 300
-    words or over twice the median are left out.
-    """
-    words = [w for w in word_counts[:top] if w >= 300]
-    if not words:
-        return 0, 0
-    limit = 2 * statistics.median(words)
-    words = [w for w in words if w <= limit]
-    return round(statistics.mean(words) / 10) * 10, len(words)
-
-
 def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None = None) -> Brief:
     """Brief for ``sources``; ``answers.focus_brief`` then keeps only what answers the query.
 
@@ -319,8 +304,9 @@ def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None =
     """
     pages = serp or sources
     outline = _cluster_headings(pages)
-    length = top_length([s.word_count for s in pages])
-    target = max(600, min(3000, round((length[0] or 1200) / 100) * 100))
+    words = [s.word_count for s in pages if s.word_count]
+    target = int(statistics.median(words)) if words else 1200
+    target = max(600, min(3000, round(target * 1.1 / 100) * 100))
     return Brief(
         keyword=keyword,
         sources=sources,
@@ -332,7 +318,6 @@ def build_brief(keyword: str, sources: list[Source], serp: list[Source] | None =
         lsi_phrases=_lsi_phrases(pages, keyword),
         serp_pages=len(pages),
         target_words=target,
-        top_length=length,
     )
 
 

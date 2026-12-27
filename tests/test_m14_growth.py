@@ -1076,33 +1076,21 @@ def test_seo_check_h3_and_bold_lines() -> None:
     assert good["No bold lines instead of headings"].ok and good["H3 subheadings (2+)"].ok
 
 
-def test_top_length_is_an_average_without_outliers() -> None:
-    from contentfetch.core.write.brief import top_length
-
-    assert top_length([1000, 1200, 1400, 9000, 150]) == (
-        1200,
-        3,
-    )  # a law's text and a stub left out
-    assert top_length([1000] * 10 + [3000]) == (1000, 10)  # only the first ten count
-    assert top_length([]) == (0, 0) and top_length([100]) == (0, 0)
-
-
 def test_prompt_keys_in_headings_entities_and_length_without_padding() -> None:
     from contentfetch.core.write.prompts import PromptOptions, build_system_prompt
 
-    def prompt(words: int, keys: list[str], top: tuple[int, int] = (0, 0)) -> str:
+    def prompt(words: int, keys: list[str]) -> str:
         return build_system_prompt(PromptOptions(
             language="uk", keyword="оскарження влк", template="", words=words, add_sources=False,
-            seo_keys=keys, top_length=top))  # fmt: skip
+            seo_keys=keys))  # fmt: skip
 
-    p = prompt(1500, ["скарга на влк", "повторна влк"], (1480, 9))
+    p = prompt(1500, ["скарга на влк", "повторна влк"])
     assert "Ключі в заголовках H2–H4" in p and "Поєднуй ключі із сутностями" in p
     assert "Кожен ключ — 2–4 рази" in p and "розбавлені" in p
-    assert "Середній обсяг статей у топі за цим запитом — близько 1480 слів" in p
     assert "не дописуй заради обсягу" in p and "Вода — це речення" in p
     assert "розкрий кроки, приклади й нюанси" not in p  # it invited padding
     assert "Ключів багато для цього обсягу" in prompt(800, [f"ключ {i}" for i in range(10)])
-    assert "Середній обсяг статей у топі" not in prompt(1500, [])
+    assert "Середній обсяг" not in p  # the user sets the length
 
 
 def test_seo_check_keys_in_headings_and_repeated() -> None:

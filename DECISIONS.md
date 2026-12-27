@@ -347,10 +347,10 @@ Defaults chosen during the build, with the reason for each. Change any of them i
 - 3-5 pieces of advice on hidden obstacles (kinship to prove, unregistered marriage, wrong relative in the act). The examples show the way of thinking and must be checked for the article's own legal ground.
 - After the key report Claude lists the headings and every piece of advice and example with its origin; the app cuts it from the draft with the rest of the report.
 
-## Keys in H2-H4 and next to entities, length from the top, no padding (2026-12-27)
+## Keys in H2-H4 and next to entities, no padding (2026-12-27)
 - Every extra key: 2-4 uses in different sections (1-2 exact, 1-2 diluted) when there are 120+ words per key, otherwise 1-2. Keys go into about half of H2 and H3, and diluted into H4. The SEO check counts both.
 - A key stands in one sentence with an entity (authority, document, deadline, consequence), so the sentence can be quoted.
-- The suggested length is the average of the first ten pages the search found, without stubs under 300 words and pages over twice the median. It was the median of the ticked sources + 10%. "Top" is the app's own ranking of found pages, not Google positions.
-- The top's average says how much content readers expect. Claude may finish shorter when every question is answered. The old line "expand steps, examples and nuances if there is little material" invited padding and is gone.
+- The user types the article length on the Write page (default 1200). A length taken from the average of the top pages was tried and removed at the owner's request.
+- Claude may finish shorter when every question is answered. The old line "expand steps, examples and nuances if there is little material" invited padding and is gone.
 - H3 count follows the length: 2-4 under 1000 words, 4-7 under 1800, 6-10 above. The fixed 5-10 gave a heading every 70 words in a 1200-word article.
 - Vague or doubled rules removed or made countable; the template "SEO-стаття" no longer repeats and contradicts the key rules.

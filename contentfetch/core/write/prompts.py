@@ -76,8 +76,6 @@ class PromptOptions:
     ai_search: bool = True  # rules for AI Overviews / ChatGPT / Perplexity citations
     images: bool = False  # 3 WEBP images (hero + 2 infographics / illustrations) with alt text
     image_style: str = ""  # our visual style
-    # Length of the top pages the search found: (average words, pages counted); (0, 0) = unknown.
-    top_length: tuple[int, int] = (0, 0)
     today: date | None = None
 
 
@@ -1031,13 +1029,6 @@ def build_system_prompt(o: PromptOptions) -> str:
                 + "таття в Markdown: один H1 (# …), H2–H4 (##, ###, ####), списки й таблиці — за типом відповіді (див. «Від запитань до блоків»).",
                 f"Обсяг — {o.words} слів (допустимо {lo}–{hi}, без мета-тегів і службових блоків; "
                 "важливіше за обсяг в типі статті). "
-                + (
-                    f"Середній обсяг статей у топі за цим запитом — близько {o.top_length[0]} слів "
-                    f"(пораховано за {o.top_length[1]} сторінками). Він показує, скільки змісту "
-                    "очікує читач, а не скільки слів треба набрати. "
-                    if o.top_length[0]
-                    else ""
-                )
                 + "Не вміщається — скорочуй у такому порядку: повтори, загальні пояснення, "
                 "другорядні підпитання, FAQ; відповіді, строки й кроки лишай. Слів менше за "
                 f"{lo} — перевір, чи закрито всі запитання з ключів і брифу, і додай відповідь на "

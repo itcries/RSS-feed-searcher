@@ -20,7 +20,7 @@ from contentfetch.core.gsc import Gsc, GscError, prompt_queries, ranking_page, s
 from contentfetch.core.keywords import saved_keywords
 from contentfetch.core.sites import existing_articles, page_kind, site_pages, sync_site
 from contentfetch.core.write.answers import focus_brief
-from contentfetch.core.write.brief import build_brief, render_brief, top_length
+from contentfetch.core.write.brief import build_brief, render_brief
 from contentfetch.core.write.claude import (
     MODELS,
     ArticleStream,
@@ -219,8 +219,7 @@ def _new_article(search: Search, sid: int) -> None:
     templates = wr.templates
     tpl_names = [t.name for t in templates] + ["(no template)"]
     default_kw = (search.keyword_variants or {}).get(search.language) or search.primary_keyword
-    top_words, top_pages = top_length([a.word_count for a in arts])
-    default_words = max(600, min(3000, round((top_words or 1200) / 100) * 100))
+    default_words = 1200  # the user types the length
     suggested = [
         q
         for q in dict.fromkeys(
@@ -398,10 +397,8 @@ def _new_article(search: Search, sid: int) -> None:
                                 help="Edit or add templates in Settings → Writing.")  # fmt: skip
         words = c3.number_input("Article length (words)", 300, 6000, default_words, step=100,
                                 key=f"write-words-{sid}",
-                                help=f"Suggested {default_words}: the average of the top "
-                                f"{top_pages} pages this search found (≈{top_words} words; very "
-                                "short pages and outliers are left out). Claude keeps within ±10% "
-                                "and is told to stop earlier rather than pad the text.")  # fmt: skip
+                                help="Type the length you need. Claude keeps within ±10% and is "
+                                "told to stop earlier rather than pad the text.")  # fmt: skip
         with st.expander("🏢 Company, author and our cases (E-E-A-T)"):
             st.caption(
                 "Defaults come from Settings → Writing; changes here apply to this article only."
@@ -509,7 +506,7 @@ def _new_article(search: Search, sid: int) -> None:
                                 cases=cases_for(cases, keyword, seo_keys),
                                 style_sample=style_sample),
                 meta=wr.meta, faq=wr.faq, examples=wr.examples, ai_search=wr.ai_search,
-                images=wr.images, image_style=wr.image_style, top_length=(top_words, top_pages),
+                images=wr.images, image_style=wr.image_style,
             )
         )  # fmt: skip
         st.session_state[key] = {
